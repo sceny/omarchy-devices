@@ -2,7 +2,7 @@
 # C-clip-3 (docs/architecture/001): the shell is never a party to a Wayland
 # data transfer. Run against a rig (any plugin code synced into it):
 #
-#   dev/clip-check --rig <id> [--dy N]
+#   dev/clip-check --rig <id>
 #
 # Every gesture that could make the shell own the primary selection or the
 # clipboard is made, in a message bubble and in a field. Before each, another
@@ -12,23 +12,21 @@
 # writes (dev/clip-peer stall) must be read by wl-paste, never by the shell's
 # own process, and the shell must keep answering.
 #
-# The gestures use the demo's layout at the rig's 1280x720 (--dy moves every
-# point down by N pixels, up when negative: the 0.8 panel, with no contacts
-# banner, is --dy -75); each one checks it did what it should (a selection to
-# copy, a message copied), so a moved layout reads as MISSED, never as a pass.
+# The mouse points where the panel says the message and the field are (IPC
+# clipTargets, read before each gesture), and each gesture checks it did what
+# it should (a selection to copy, a message copied): one that misses fails.
 # Exit status: the number of failures.
 set -u
 cd "$(dirname "$0")/.."
 
-RIG="" DY=0
+RIG=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --rig) RIG="$2"; shift 2 ;;
-    --dy) DY="$2"; shift 2 ;;
-    *) echo "usage: dev/clip-check --rig <id> [--dy N]" >&2; exit 64 ;;
+    *) echo "usage: dev/clip-check --rig <id>" >&2; exit 64 ;;
   esac
 done
-[ -n "$RIG" ] || { echo "usage: dev/clip-check --rig <id> [--dy N]" >&2; exit 64; }
+[ -n "$RIG" ] || { echo "usage: dev/clip-check --rig <id>" >&2; exit 64; }
 
 R=(dev/rig --rig "$RIG")
 LIMIT_MS=1500
@@ -37,11 +35,29 @@ trap 'rm -f "$LOG"' EXIT
 FAILS=0
 
 ex() { "${R[@]}" exec -- "$@"; }
-y() { echo $(( $1 + DY )); }
 key() { ex wtype "$@"; sleep 0.3; }
 pass() { printf '  \033[32mPASS\033[0m %s\n' "$*"; }
 fail() { printf '  \033[31mFAIL\033[0m %s\n' "$*"; FAILS=$((FAILS + 1)); }
 info() { printf '  INFO %s\n' "$*"; }
+
+# Where the panel draws a target (bubble: the newest message's text shown
+# whole; field: the conversations' search), as X Y W H, or nothing.
+target() {
+  "${R[@]}" ipc clipTargets 2>/dev/null | python3 -c '
+import json, sys
+try: r = json.load(sys.stdin)[sys.argv[1]]
+except Exception: r = None
+if r: print(r["x"], r["y"], r["w"], r["h"])' "$1"
+}
+
+# Sets TX TY TW TH to a target, or fails the gesture: a point it cannot find
+# is a miss, never a pass.
+locate() {
+  local r
+  r=$(target "$1")
+  if [ -z "$r" ]; then fail "$2: MISSED (the panel shows no $1)"; return 1; fi
+  read -r TX TY TW TH <<<"$r"
+}
 
 # The panel answers within LIMIT_MS.
 alive() {
@@ -109,18 +125,22 @@ alive "baseline"
 
 echo "== a message bubble"
 mark
-ex dev/pointer drag 740 "$(y 570)" 1000 "$(y 570)"
-unowned "drag across a bubble"
-attack --primary "drag across a bubble"
+if locate bubble "drag across a bubble"; then
+  ex dev/pointer drag $((TX + 2)) $((TY + TH / 2)) $((TX + TW - 2)) $((TY + TH / 2))
+  unowned "drag across a bubble"
+  attack --primary "drag across a bubble"
+fi
 
 mark
-ex dev/pointer click 1100 "$(y 299)" --double
-sleep 0.6
-c=$(clipboard)
-if [ "$c" = MARK-C ]; then info "double click on a bubble: MISSED (nothing copied; the layout moved?)"
-else pass "double click on a bubble copied \"${c:0:24}\""; fi
-unowned "double click on a bubble" copied
-attack "" "double click on a bubble"
+if locate bubble "double click on a bubble"; then
+  ex dev/pointer click $((TX + TW / 2)) $((TY + TH / 2)) --double
+  sleep 0.6
+  c=$(clipboard)
+  if [ "$c" = MARK-C ]; then fail "double click on a bubble: MISSED (nothing copied)"
+  else pass "double click on a bubble copied \"${c:0:24}\""; fi
+  unowned "double click on a bubble" copied
+  attack "" "double click on a bubble"
+fi
 
 mark
 key -M ctrl a -m ctrl
@@ -170,12 +190,14 @@ for k in "ctrl+z" "ctrl+shift+z" "Home" "End" "Up" "Down" "Left" "Right" "Escape
 done
 
 mark
-ex dev/pointer drag 420 "$(y 208)" 650 "$(y 208)"
-key -M ctrl c -m ctrl
-c=$(clipboard)
-if [ "$c" = MARK-C ] || [ -z "$c" ]; then info "drag across the field: MISSED (nothing selected; the layout moved?)"
-else pass "drag across the field selected ${#c} characters"; fi
-unowned "drag across the field" copied
+if locate field "drag across the field"; then
+  ex dev/pointer drag $((TX + TW / 5)) $((TY + TH / 2)) $((TX + TW * 4 / 5)) $((TY + TH / 2))
+  key -M ctrl c -m ctrl
+  c=$(clipboard)
+  if [ "$c" = MARK-C ] || [ -z "$c" ]; then fail "drag across the field: MISSED (nothing selected)"
+  else pass "drag across the field selected ${#c} characters"; fi
+  unowned "drag across the field" copied
+fi
 
 # Words, so a double click (one word) and a triple (all of it) read apart.
 WORDS="alpha bravo charlie delta echo foxtrot golf hotel india juliett"
@@ -186,11 +208,12 @@ key -M ctrl v -m ctrl
 sleep 1
 for clicks in --double --triple; do
   mark
-  ex dev/pointer click 550 "$(y 208)" "$clicks"
+  locate field "${clicks#--} click in the field" || continue
+  ex dev/pointer click $((TX + TW / 2)) $((TY + TH / 2)) "$clicks"
   unowned "${clicks#--} click in the field"
   key -M ctrl c -m ctrl
   c=$(clipboard)
-  if [ "$c" = MARK-C ] || [ -z "$c" ]; then info "${clicks#--} click in the field: MISSED (nothing selected)"
+  if [ "$c" = MARK-C ] || [ -z "$c" ]; then fail "${clicks#--} click in the field: MISSED (nothing selected)"
   elif [ "$clicks" = --double ]; then
     if [[ "$c" != *" "* && " $WORDS " == *" $c "* ]]; then pass "double click in the field selected the word \"$c\""
     else fail "double click in the field selected \"${c:0:24}\", not one word"; fi
@@ -203,7 +226,7 @@ echo "== reading: an owner that never writes"
 ex dev/clip-peer stall --primary --seconds 5 2>>"$LOG" &
 sleep 1.5
 echo "--- middle click" >>"$LOG"
-ex dev/pointer click 550 "$(y 208)" --middle
+locate field "middle click" && ex dev/pointer click $((TX + TW / 2)) $((TY + TH / 2)) --middle
 alive "middle click while the primary's owner never writes"
 wait
 read -r bad ok < <(shell_reads_after "--- middle click")
