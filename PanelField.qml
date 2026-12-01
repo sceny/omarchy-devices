@@ -18,7 +18,8 @@ import "Model.js" as Model
 // still accepts, and the field grows with its text up to `maxLines`, then
 // scrolls. It grows at `Model.MOTION` times `motion`, never in a jump.
 //
-// It is a TextEdit, not a TextField: a TextField (QQuickTextInput) reads the
+// It is a TextEdit, not a TextField: on Qt before 6.12.1 a TextField
+// (QQuickTextInput) reads the
 // whole clipboard text whenever it becomes editable or the clipboard changes
 // (q_canPasteChanged: mimeData()->text()), with no limit on size or time, so
 // another program's clipboard could stall the shell. A TextEdit asks the

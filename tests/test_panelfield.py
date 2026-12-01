@@ -1,6 +1,6 @@
 """No text field in the shell reads the clipboard until the user pastes.
 
-QQuickTextInput (TextField, TextInput) reads the clipboard's whole text in
+Before Qt 6.12.1, QQuickTextInput (TextField, TextInput) reads the clipboard's whole text in
 q_canPasteChanged: when it stops being read-only and on every clipboard change
 while it is editable, with no bound on size. QQuickTextEdit only asks which
 formats are offered and reads the text on an explicit paste. Every field is a

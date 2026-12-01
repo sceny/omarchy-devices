@@ -474,9 +474,10 @@ one only with the owner.
   text a `Text`;
   `tests/test_panelfield.py` (`ShippedQml`) and `tests/test_argv.py` fail
   the build naming file:line, and `dev/sandbox dev exec -- dev/clip-check --rig ID`
-  shows it in the session's rig: a reader that never reads does not stop the shell. The shell's own
-  read of a new clipboard while any panel has the keyboard is Omarchy's
-  (omacom/omarchy#8753), not ours.
+  shows it in the session's rig: a reader that never reads does not stop the shell. On
+  qtdeclarative before 6.12.1, the shell's own read of a new clipboard while
+  any panel has the keyboard is Omarchy's `TextInput`s' (omacom/omarchy#8753),
+  not ours, and `clip-check` reports it as INFO; 6.12.1 makes no such read.
 - **Apps are windows of their own, tiled by default** (no setting;
   Shift+Enter or Shift+click opens one as Omarchy's pop-out instead,
   floating and pinned at the top right in the device's shape; its sound
