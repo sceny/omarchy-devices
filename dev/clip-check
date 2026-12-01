@@ -59,13 +59,15 @@ locate() {
   read -r TX TY TW TH <<<"$r"
 }
 
-# The panel answers within LIMIT_MS.
+# The panel answers within LIMIT_MS, timed inside the rig: dev/rig's own start
+# (a few hundred ms, over a second on a loaded machine) is not the shell's
+# answer. Every hold and stall below outlasts the 6 s timeout, so a shell held
+# by a peer reads as rc 124, far above the bound.
 alive() {
-  local start=$(date +%s%N) rc ms
-  timeout 6 "${R[@]}" ipc status >/dev/null 2>&1; rc=$?
-  ms=$(( ($(date +%s%N) - start) / 1000000 ))
-  if [ $rc -eq 0 ] && [ $ms -lt $LIMIT_MS ]; then pass "$1: the shell answers (${ms} ms)"
-  else fail "$1: the shell did not answer in time (rc $rc, ${ms} ms)"; fi
+  local rc ms
+  read -r rc ms < <(ex bash -c 's=$(date +%s%N); timeout 6 qs -p "$OMARCHY_PATH/shell" ipc call sceny.devices status >/dev/null 2>&1; rc=$?; echo "$rc $(( ($(date +%s%N) - s) / 1000000 ))"' 2>/dev/null)
+  if [ "${rc:-}" = 0 ] && [ "${ms:-$LIMIT_MS}" -lt $LIMIT_MS ]; then pass "$1: the shell answers (${ms} ms)"
+  else fail "$1: the shell did not answer in time (rc ${rc:-none}, ${ms:-?} ms)"; fi
 }
 
 mark() { ex sh -c 'printf MARK-P | wl-copy --primary; printf MARK-C | wl-copy'; sleep 0.4; }
@@ -97,7 +99,7 @@ fill() {
 # A reader that asks for the selection and never reads it.
 attack() {
   local which=$1 label=$2
-  ex dev/clip-peer hold $which --seconds 3 2>/dev/null &
+  ex dev/clip-peer hold $which --seconds 8 2>/dev/null &
   sleep 1
   alive "$label, ${which:-clipboard} held unread"
   wait
@@ -223,7 +225,7 @@ done
 
 echo "== reading: an owner that never writes"
 : >"$LOG"
-ex dev/clip-peer stall --primary --seconds 5 2>>"$LOG" &
+ex dev/clip-peer stall --primary --seconds 10 2>>"$LOG" &
 sleep 1.5
 echo "--- middle click" >>"$LOG"
 locate field "middle click" && ex dev/pointer click $((TX + TW / 2)) $((TY + TH / 2)) --middle
@@ -234,7 +236,7 @@ if [ "$bad" -eq 0 ]; then pass "middle click: the shell read nothing itself"
 else fail "middle click: the shell's own process read the primary selection ($bad times)"; fi
 
 : >"$LOG"
-ex dev/clip-peer stall --seconds 7 2>>"$LOG" &
+ex dev/clip-peer stall --seconds 14 2>>"$LOG" &
 sleep 3.5
 host=$(awk -v pid="$SHELL_PID" '/ by / { n = split($0, f, " by "); split(f[n], w, " "); if (w[1] == pid) c++ } END { print c + 0 }' "$LOG")
 [ "$host" -gt 0 ] && info "the clipboard changed: the shell's own process read it $host times (Qt's TextInput, any keyboard panel; omacom/omarchy#8753)"
