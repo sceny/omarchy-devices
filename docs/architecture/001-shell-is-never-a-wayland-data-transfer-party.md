@@ -36,8 +36,8 @@ and the QML side never holds, reads or serves a selection itself.**
 This is a single invariant with one owning component and one check. It is the
 same pattern Omarchy's own shell uses for its clipboard history
 (`/usr/share/omarchy/shell/plugins/clipboard/capture.sh` reads through
-`wl-paste` subprocesses; omacom/omarchy#8753 names the in-process read as the
-fault), and the same boundary KDE's David Edmundson drew when he reviewed the
+`wl-paste` subprocesses; omacom/omarchy#8753 names the in-process read, on
+Qt before 6.12.1, as the fault), and the same boundary KDE's David Edmundson drew when he reviewed the
 Qt fix (qtbase 0b3ed8ba40).
 
 ### 2.1 Why the process boundary is the fix, not a limit
@@ -58,11 +58,14 @@ a blocking syscall and no bound, at the installed version (qt6-base 6.11.2):
   `QWaylandMimeData::readData` (`qwaylanddataoffer.cpp:242`) polls with a
   **1 s deadline per `poll()` call inside a `Q_FOREVER` loop** and **no
   aggregate byte or time cap** — a provider that dribbles one byte just under
-  every second feeds the loop forever. `QQuickTextInput::canPaste` /
-  `q_canPasteChanged` (`qtdeclarative/src/quick/items/qquicktextinput.cpp:2576,3010`)
-  call `mimeData()->text()`, forcing that read **on every `QClipboard`
+  every second feeds the loop forever. On qtdeclarative before 6.12.1,
+  `QQuickTextInput::canPaste` / `q_canPasteChanged`
+  (`qtdeclarative/src/quick/items/qquicktextinput.cpp:2576,3010`) call
+  `mimeData()->text()`, forcing that read **on every `QClipboard`
   `dataChanged` signal and whenever the field becomes editable** — no paste
-  gesture needed.
+  gesture needed. 6.12.1 carries the fix
+  ([bcbfae6761](https://github.com/qt/qtdeclarative/commit/bcbfae6761), the
+  6.12 pick of ef692a52e3): `TextInput` no longer reads the offer.
 
 The subprocess moves both blocking calls out of the shell. `wl-copy` forks and
 serves paste requests from its own throwaway process (it even unlinks its temp
@@ -111,7 +114,8 @@ not queued; neither raises, neither waits on the GUI thread.
 
 Read-only text in the panel is a `Text`; the one editable surface is
 `PanelField`, built on a `TextEdit` (never `TextField` / `TextInput` /
-`TextArea`: `QQuickTextInput::canPaste` reads the payload in-process; a
+`TextArea`: before qtdeclarative 6.12.1, `QQuickTextInput::canPaste` reads
+the payload in-process, and the rule holds until §5.1 retires it; a
 `TextEdit`'s `canPaste` only checks the advertised format list,
 `qquicktextcontrol.cpp:1675` `hasText()`). On that `TextEdit`:
 
@@ -207,19 +211,21 @@ process asked. `dev/clip-check` (C-clip-3, §6) drives every gesture.
 
 19 checks fail on 0.8.4; the reads pass.
 
-**What no plugin can fix (the host, omacom/omarchy#8753).** While any of the
+**What no plugin can fix (the host on Qt before 6.12.1,
+omacom/omarchy#8753).** On qtdeclarative before 6.12.1, while any of the
 shell's panels holds the keyboard, Qt receives each new clipboard offer, and
 every editable `TextInput` in the shell's process reads its whole text on the
 GUI thread (`qquicktextinput.cpp:3002`): Omarchy's own clock, network and
-weather fields are such `TextInput`s. Measured: with an owner that writes one
-byte every 0.8 s and never ends, the shell stops answering for as long as it
-writes, **with Devices disabled and Omarchy's own monitor panel open** just as
-with the Devices panel open; with no panel open, no read and no stall. The
-reader is the shell's own process; that it is the `TextInput` check is
-inferred from the source and this bisection, not traced. The plugin adds no
-such read (its `TextEdit`s check formats only, `qquicktextcontrol.cpp:1635`),
-and cannot remove the host's. C-clip-3 reports these reads as INFO, with the
-issue's number, and fails only on a read after our own gesture.
+weather fields are such `TextInput`s. With an owner that writes one byte
+every 0.8 s and never ends, the shell's own process reads the offer and stops
+answering, **with Omarchy's own monitor panel open** just as with the Devices
+panel open; with no panel open, no read and no stall. On 6.12.1 the same
+owner gets no read from the shell's process, with either panel open, and the
+shell keeps answering. The plugin adds no such read (its `TextEdit`s check
+formats only, `qquicktextcontrol.cpp:1635`), and cannot remove the host's.
+C-clip-3 reports a read by the shell's own process before our gesture as
+INFO, with the issue's number, and fails only on a read after our own
+gesture.
 
 ## 3. What this rules out
 
@@ -236,8 +242,8 @@ issue's number, and fails only on a read after our own gesture.
   attack**: each `send` request still waits up to 5 s on the GUI thread, so a
   peer that asks again and again keeps the shell frozen 5 s at a time
   (inferred from the code, not run). The target-side `canPaste` /
-  `q_canPasteChanged` in-process read is fixed only on qtdeclarative `dev`
-  (ef692a52e3, 2026-09-13), not in 6.12.0. The unbounded `readData` loop
+  `q_canPasteChanged` in-process read is fixed in qtdeclarative 6.12.1
+  (bcbfae6761, the pick of ef692a52e3), not in 6.12.0. The unbounded `readData` loop
   (`Q_FOREVER`, 1 s per `poll`, no total cap) is unchanged on every branch,
   `dev` included. Cost of waiting: the freeze ships to users until Omarchy's
   Qt carries fixes that, on the read side, do not exist yet. What each fix
@@ -319,7 +325,7 @@ qt6-declarative` on a current Omarchy.
 | Paste through `Clipboard.readInto` (bounded `wl-paste`); Paste key taken before Qt; no QML call to `paste()` | The shell as reader: `QWaylandMimeData::readData`, `Q_FOREVER` with 1 s per `poll`, no total time or byte cap | **No fix on any branch**: identical in 6.11.2, 6.11, 6.12.0 and `dev` | Omarchy's Qt bounds the read in total time and bytes, or reads off the GUI thread, **and** C-clip-3(b) passes with Qt's own `paste()`. |
 | Middle click swallowed on the editable surface | Qt's middle-button paste of the primary selection (the same read) | Same as above | Same trigger as the row above. |
 | No `DropArea` (the shell is no drop target) | A drop read in-process (the same read) | Same as above | Same trigger as the paste row. |
-| No `TextField` / `TextInput` / `TextArea` | `QQuickTextInput::canPaste` / `q_canPasteChanged` read the payload on every clipboard change, no gesture needed | qtdeclarative ef692a52e3 (2026-09-13) on `dev` only; not in 6.12.0 | Omarchy's Qt carries ef692a52e3: on 6.12, the first 6.12 patch release that carries its pick ([bcbfae6761](https://github.com/qt/qtdeclarative/commit/bcbfae6761)), once Arch ships it. Then `TextInput` is allowed **under every rule above**, no fewer; it is the cheapest piece to keep, and the last worth retiring. |
+| No `TextField` / `TextInput` / `TextArea` | `QQuickTextInput::canPaste` / `q_canPasteChanged` read the payload on every clipboard change, no gesture needed | qtdeclarative ef692a52e3, in 6.12.1 as its pick [bcbfae6761](https://github.com/qt/qtdeclarative/commit/bcbfae6761); not in 6.12.0. On 6.12.1, C-clip-3 reports no read by the shell's process | Omarchy's Qt is qtdeclarative 6.12.1 or later (`pacman -Q qt6-declarative` on a current Omarchy, which installs from Omarchy's own mirror, not from Arch's directly). Then `TextInput` is allowed **under every rule above**, no fewer; it is the cheapest piece to keep, and the last worth retiring. |
 
 **Never retires:** the `Clipboard` component (the one door; once the copy
 and paste rows retire, its insides may call Qt's clipboard, and its callers
@@ -427,5 +433,5 @@ test is.
   the second plugin share one implementation) is a boundary question with
   Omarchy; default is plugin-local now, propose sharing to Omar once it has
   proven out here. This also feeds omacom/omarchy#8753, where Omarchy's own
-  always-alive text inputs have the read-side stall: our component is the
+  always-alive text inputs have the read-side stall on Qt before 6.12.1: our component is the
   reference answer to offer there.
