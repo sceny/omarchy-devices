@@ -409,6 +409,29 @@ Item {
   function focusSearch() { searchField.forceActiveFocus(); searchField.selectAll() }
   function setSearch(q) { searchField.text = q }
   readonly property string searchText: searchField.text
+
+  // Where a pointer finds the newest message's text shown whole and the
+  // search field, in the window's pixels (null when not shown), for
+  // dev/clip-check: its gestures follow the layout, never fixed points.
+  function clipTargets() {
+    function rect(item) {
+      var p = item.mapToItem(null, 0, 0)
+      return { x: Math.round(p.x), y: Math.round(p.y), w: Math.round(item.width), h: Math.round(item.height) }
+    }
+    var bubble = null
+    // Shown, not where the keys are: a scripted openThread leaves them on
+    // the threads.
+    if (openRow && messageList.visible) {
+      var top = messageList.mapToItem(null, 0, 0).y
+      for (var i = 0; i < messageList.count && !bubble; i++) {
+        var b = messageList.itemAtIndex(i)
+        if (!b || !b.bodyItem.visible || b.bodyItem.width < 40) continue
+        var r = rect(b.bodyItem)
+        if (r.y >= top && r.y + r.h <= top + messageList.height) bubble = r
+      }
+    }
+    return { bubble: bubble, field: searchField.visible ? rect(searchField) : null }
+  }
   readonly property string toText: toField.text
 
   // Esc undoes the innermost thing open, one at a time: a name being typed
@@ -1424,6 +1447,7 @@ Item {
     readonly property real padX: Style.space(10)
     readonly property real padY: Style.space(7)
     readonly property bool isGroup: !!view.openRow && view.openRow.group
+    readonly property Item bodyItem: bodyText
 
     implicitHeight: bubbleColumn.implicitHeight
 

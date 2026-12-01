@@ -3502,6 +3502,15 @@ Panel {
       var sx = panel.screen ? panel.screen.x : 0, sy = panel.screen ? panel.screen.y : 0
       return JSON.stringify({ x: Math.round(sx + o.x), y: Math.round(sy + o.y), w: Math.round(panel.contentWidth), h: Math.round(panel.contentHeight) })
     }
+    // Where dev/clip-check points (messages open): the newest message's text
+    // shown whole and the conversations' search, x, y, width, height in
+    // global pixels, each null when not shown.
+    function clipTargets(): string {
+      var t = root.messagesOpen && messagesView ? messagesView.clipTargets() : { bubble: null, field: null }
+      var sx = panel.screen ? panel.screen.x : 0, sy = panel.screen ? panel.screen.y : 0
+      for (var k in t) if (t[k]) { t[k].x += sx; t[k].y += sy }
+      return JSON.stringify(t)
+    }
     // The arrows, as pressed (dx, dy each -1, 0 or 1): never Enter, so a
     // check cannot open anything into a text field.
     function move(dx: int, dy: int): string { keyCatcher.moveRequested(dx, dy); return JSON.stringify({ section: root.focusSection, settingsIndex: root.settingsIndex }) }

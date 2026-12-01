@@ -405,9 +405,10 @@ text comes back instead and the check fails.
 
 Built: `dev/clip-check --rig <id>` runs (a), (b) and (c) against whatever
 code is synced into the rig, with `dev/clip-peer` as the hostile peer and
-`dev/pointer` for the mouse. Each gesture checks it did what it should (a
-selection to copy, a message copied), so a moved layout reads as MISSED,
-never as a pass. On 0.8.4 it fails 19 times (§2.4); the candidate passes
+`dev/pointer` for the mouse. Each gesture points where the panel says the
+message and the field are (IPC `clipTargets`) and checks it did what it
+should (a selection to copy, a message copied), so a gesture that misses
+fails the check, never passes. On 0.8.4 it fails 19 times (§2.4); the candidate passes
 with no failure. A read by the shell's own process before our gesture is the
 host's (§2.4) and is reported, not failed.
 
