@@ -859,18 +859,19 @@ class Photos(unittest.TestCase):
 
     def test_a_mount_reported_up_that_is_not_one_is_a_failed_mount(self):
         with tempfile.TemporaryDirectory() as point:
-            replies = {"mountPoint": [point], "getDirectories": [{point: ""}], "getMountError": [""]}
-            remounts = []
+            replies = {"mountPoint": [point], "getDirectories": [{point: ""}], "getMountError": [""],
+                       "unmount": [None], "mountAndWait": [True]}
+            asked = []
             with mock.patch.object(bridge.shutil, "which", return_value="/usr/bin/sshfs"), \
                  mock.patch.object(bridge, "bus", return_value=mock.Mock(call_sync=lambda *a: mock.Mock(unpack=lambda: (True,)))), \
-                 mock.patch.object(bridge, "call", side_effect=lambda conn, path, iface, method, *rest: replies[method]), \
-                 mock.patch.object(bridge, "remount", side_effect=lambda *a: remounts.append(a) or True), \
+                 mock.patch.object(bridge, "call", side_effect=lambda conn, path, iface, method, *rest: asked.append(method) or replies[method]), \
+                 mock.patch.object(bridge, "is_mount_point", return_value=False), \
                  mock.patch.object(bridge, "mount_alive", return_value=True):
                 got = bridge.photos("p1")
         self.assertIs(got["ok"], False, "an empty folder that answers is not an empty gallery")
         self.assertIs(got["dead"], True)
         self.assertTrue(got["error"])
-        self.assertEqual(len(remounts), 1, "mounted again once before giving up")
+        self.assertEqual(asked.count("mountAndWait"), 1, "mounted again once before giving up")
 
     def test_a_real_mount_is_read(self):
         with tempfile.TemporaryDirectory() as point:
@@ -884,6 +885,81 @@ class Photos(unittest.TestCase):
                 got = bridge.photos("p1")
         self.assertIs(got["ok"], True)
         self.assertEqual(got["photos"], [])
+
+
+class Remount(unittest.TestCase):
+    """The auto-fix `remount` brings the storage back, and never reports a
+    dead mount as mounted (#638)."""
+
+    def fake(self, mounted_after, dead, mount_ok=True):
+        """KDE Connect's sftp over D-Bus and the commands it is checked with:
+        `dead` is whether the old sshfs is still there and not answering."""
+        state = {"dead": dead, "mounted": False}
+        ran = []
+
+        def call(conn, path, iface, method, *rest):
+            ran.append(method)
+            if method == "mountAndWait":
+                state["mounted"] = mount_ok and mounted_after and not state["dead"]
+                return [mount_ok]
+            return {"mountPoint": ["/run/user/1000/p1"], "unmount": [None]}[method]
+
+        def run(argv, **kw):
+            ran.append(argv[0] if argv[0] != "timeout" else argv[2])
+            if argv[0] == "fusermount3":
+                state["dead"] = False
+                return mock.Mock(returncode=0)
+            if argv[2] == "findmnt":
+                return mock.Mock(returncode=0 if state["dead"] or state["mounted"] else 1)
+            return mock.Mock(returncode=0 if state["mounted"] else 1)
+        return call, run, ran
+
+    def test_a_dead_mount_left_after_unmount_is_cleared_then_mounted(self):
+        call, run, ran = self.fake(mounted_after=True, dead=True)
+        with mock.patch.object(bridge, "call", side_effect=call):
+            self.assertTrue(bridge.remount("p1", conn=object(), run=run))
+        self.assertLess(ran.index("unmount"), ran.index("fusermount3"))
+        self.assertLess(ran.index("fusermount3"), ran.index("mountAndWait"))
+
+    def test_a_clean_unmount_needs_no_lazy_unmount(self):
+        call, run, ran = self.fake(mounted_after=True, dead=False)
+        with mock.patch.object(bridge, "call", side_effect=call):
+            self.assertTrue(bridge.remount("p1", conn=object(), run=run))
+        self.assertNotIn("fusermount3", ran)
+
+    def test_mounted_by_kde_connect_but_dead_is_a_failure(self):
+        call, run, ran = self.fake(mounted_after=False, dead=False)
+        with mock.patch.object(bridge, "call", side_effect=call):
+            self.assertFalse(bridge.remount("p1", conn=object(), run=run), "mountAndWait said true over nothing")
+
+    def test_a_failed_mount_is_a_failure(self):
+        call, run, ran = self.fake(mounted_after=True, dead=False, mount_ok=False)
+        with mock.patch.object(bridge, "call", side_effect=call):
+            self.assertFalse(bridge.remount("p1", conn=object(), run=run))
+
+    def test_the_fix_says_so_when_it_did_not_mount(self):
+        with mock.patch.object(bridge, "remount", return_value=False), \
+             contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(bridge.device_fix("remount", "p1"), bridge.EXIT_FAILED)
+
+
+class FeaturesFiles(unittest.TestCase):
+    """KDE Connect keeps the last mount failure's text; `features` reports it
+    only while the storage is not mounted (#638)."""
+
+    def files(self, mounted):
+        replies = {"loadedPlugins": [["kdeconnect_sftp"]], "isPluginEnabled": [True], "isMounted": [mounted],
+                   "getMountError": ["an old failure"], "activeNotifications": [[]]}
+        with mock.patch.object(bridge, "props", return_value={"supportedPlugins": ["kdeconnect_sftp"]}), \
+             mock.patch.object(bridge, "call", side_effect=lambda conn, path, iface, method, *rest: replies[method]), \
+             mock.patch.object(bridge, "device_network", return_value=None):
+            return bridge.device_features("p1", conn=object())["files"]
+
+    def test_mounted_says_no_old_error(self):
+        self.assertEqual(self.files(True)["error"], "")
+
+    def test_not_mounted_keeps_the_error(self):
+        self.assertEqual(self.files(False)["error"], "an old failure")
 
 
 class LastSeen(unittest.TestCase):
