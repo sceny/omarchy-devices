@@ -10,10 +10,7 @@ files and the clipboard.
 **[Devices on the Omarchy plugins marketplace](https://plugins.omarchy.org/plugin.html?id=sceny.devices)**
 · install: `omarchy plugin add https://github.com/sceny/omarchy-devices.git --enable`
 
-Made by [Sceny](https://sceny.github.io/?from=devices). Try the
-[Learning Sceny beta](https://sceny.github.io/?from=devices#beta): a study
-app that gives each new word a memory link, and fades it out when you no
-longer need it.
+Made by Sceny. Join the [Moreably Learn beta](https://sceny.github.io/?from=devices#beta): a study app whose memory links fade as you learn.
 
 ![Devices in the Omarchy bar: the pill with its notification bubble, the phone's screen in a window, the panel with its apps, notifications, Now playing and the Gallery, and the messages view with a conversation (demo data)](preview.png)
 
