@@ -1423,7 +1423,7 @@ def photos(device_id, count=PHOTO_COUNT):
         # a mount at all: mounted again once, before giving up; never listed
         # while dead, so a failure is {ok: false} and not an empty gallery.
         if not mount_up(point):
-            if not remount(device_id, conn) or not mount_up(call(conn, path, iface, "mountPoint")[0]):
+            if not remount(device_id, conn):
                 return {"ok": False, "dead": True,
                         "error": "Its storage did not mount or stopped answering: try again, or restart KDE Connect"}
             roots = list(call(conn, path, iface, "getDirectories")[0].keys()) or [call(conn, path, iface, "mountPoint")[0]]
@@ -2888,8 +2888,11 @@ def device_features(device_id, conn=None, with_adb=False, status=None):
     if "sftp" in plugins and plugins["sftp"]["loaded"]:
         try:
             sftp = path + "/sftp"
-            out["files"]["mounted"] = bool(call(conn, sftp, IFACE + ".device.sftp", "isMounted")[0])
-            out["files"]["error"] = str(call(conn, sftp, IFACE + ".device.sftp", "getMountError")[0] or "")
+            mounted = bool(call(conn, sftp, IFACE + ".device.sftp", "isMounted")[0])
+            out["files"]["mounted"] = mounted
+            # KDE Connect keeps the last failure's text after a mount that
+            # worked: it says nothing once the storage is mounted (#638).
+            out["files"]["error"] = "" if mounted else str(call(conn, sftp, IFACE + ".device.sftp", "getMountError")[0] or "")
         except GLib.Error:
             pass
     # How many notifications are here, and (with adb) how many the device
@@ -3184,18 +3187,43 @@ def grant_permission(serial, key, run=None, sleep=time.sleep):
     return False
 
 
-def remount(device_id, conn=None):
+def remount(device_id, conn=None, run=None):
     """A fresh mount of the device's storage: unmount (a dead sshfs left
-    behind, KDE Connect #98), then mount and wait. True when mounted."""
+    behind, KDE Connect #98), then mount and wait. KDE Connect's unmount
+    leaves the old sshfs in place when the device's address changed, and its
+    mountAndWait then answers true over that dead mount (#638): a mount
+    point still mounted and not answering is unmounted lazily here (the
+    user's own FUSE mount, no root). True only when the mount answers."""
     conn = conn or bus()
+    run = run or subprocess.run
     sftp = device_path(device_id) + "/sftp"
+    iface = IFACE + ".device.sftp"
     try:
-        call(conn, sftp, IFACE + ".device.sftp", "unmount")
+        point = str(call(conn, sftp, iface, "mountPoint")[0] or "")
+    except GLib.Error:
+        point = ""
+    try:
+        call(conn, sftp, iface, "unmount")
     except GLib.Error:
         pass
+    if point and is_mount_point(point, run) and not mount_alive(point, run):
+        clear_dead_mount(point, run)
     try:
-        return bool(call(conn, sftp, IFACE + ".device.sftp", "mountAndWait")[0])
+        if not call(conn, sftp, iface, "mountAndWait")[0]:
+            return False
+        point = str(call(conn, sftp, iface, "mountPoint")[0] or "") or point
     except GLib.Error:
+        return False
+    return mount_up(point, run)
+
+
+def clear_dead_mount(point, run=None):
+    """A lazy unmount of a FUSE mount that stopped answering (`fusermount3`
+    comes with sshfs, through fuse3). True when it went."""
+    run = run or subprocess.run
+    try:
+        return run(["fusermount3", "-uz", point], capture_output=True, timeout=5).returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
         return False
 
 
