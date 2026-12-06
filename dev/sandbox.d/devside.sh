@@ -4,8 +4,10 @@
 # /opt/devside.sh, so a tree that is synced in never replaces it.
 #
 #   unpack [src|live] a tar of the tree on stdin becomes /work/src (a git checkout, for dev/rig),
-#                     or /work/live, a second tree (the tag an upgrade starts from)
-#   up [TTL]          seed the rig's phone cache (Devices' image only) and bring the rig up (no owner, TTL seconds)
+#                     or /work/live, a second tree (the tag an upgrade starts from); a tree with no
+#                     dev/ of its own (GHA Runners) gets the image's rig beside it, untracked
+#   up [--no-phone] [TTL]
+#                     seed the rig's phone cache (Devices' image only) and bring the rig up (no owner, TTL seconds)
 #   rig ARGS...       dev/rig on the session's one rig
 #   shot NAME         a screenshot of the rig into /out/screenshots/NAME.png
 #   record NAME SECONDS FPS [-- COMMAND...]
@@ -59,18 +61,31 @@ unpack)
       git add -f -A . &&
       git commit -q -m "sandbox dev tree"
   ) >/dev/null 2>&1 || die "the tree is not a git checkout"
+  # The image's rig, for a plugin whose repository has none (its rig.conf names
+  # the plugin). Excluded from git, so the rig's package stays the plugin's files.
+  if [[ ! -e /work/incoming/dev && -x /opt/harness/dev/rig && -f /opt/harness/dev/rig.conf ]]; then
+    cp -a /opt/harness/dev /work/incoming/dev && mkdir -p /work/incoming/.git/info &&
+      printf '/dev/\n' >>/work/incoming/.git/info/exclude ||
+      die "could not put the image's rig beside the tree"
+  fi
   rm -rf "$dest"
   mv /work/incoming "$dest" || die "could not put the tree in place"
   ;;
 up)
-  ttl=${1:-7200}
+  ttl=7200 phone=()
+  for arg in "$@"; do
+    case $arg in
+    --no-phone) phone=(--no-phone) ;;
+    *) ttl=$arg ;;
+    esac
+  done
   [[ $ttl =~ ^[0-9]+$ ]] || die "up: TTL is whole seconds"
-  if [[ -d /opt/sandbox/cache ]]; then
+  if ((${#phone[@]} == 0)) && [[ -d /opt/sandbox/cache ]]; then
     cache=/tmp/omarchy-plugin-rig-$(id -u)/cache
     mkdir -p "$cache" && cp /opt/sandbox/cache/* "$cache"/ || die "no phone cache in the image"
   fi
   cd "$SRC" || die "no tree is synced yet (dev/sandbox dev sync)"
-  exec dev/rig up --owner none --ttl "$ttl"
+  exec dev/rig up "${phone[@]}" --owner none --ttl "$ttl"
   ;;
 rig) rig "$@" ;;
 shot)

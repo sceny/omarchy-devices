@@ -14,7 +14,7 @@
 #                     (--base), which the script unit unpacks as a git tree in
 #                     /work/base and names to the script in SANDBOX_BASE.
 # Environment: SANDBOX_UNIT (unit-model, unit-bridge, pc-tests, pc-selftest,
-#              qml-parse, manifest, rig-ci, script), SANDBOX_REPO (the
+#              gha-tests, qml-parse, manifest, rig-ci, script), SANDBOX_REPO (the
 #              repository's owner/name), SANDBOX_HARNESS (develop | pr),
 #              SANDBOX_SHA, SANDBOX_BASE_SHA (empty without --base).
 #
@@ -30,7 +30,9 @@ HARNESS=${SANDBOX_HARNESS:-develop}
 REPO=${SANDBOX_REPO:-sceny/omarchy-devices}
 
 # The plugin id the repository's manifest.json must carry, and the dev/ of the
-# repository's own develop that the image holds.
+# repository's own develop that the image holds. GHA Runners has no dev/ of its
+# own: its image holds Devices' rig with that plugin's rig.conf (OWN_DEV=0).
+OWN_DEV=1
 case $REPO in
 sceny/omarchy-devices)
   PLUGIN_ID=sceny.devices
@@ -39,6 +41,11 @@ sceny/omarchy-devices)
 sceny/omarchy-paperclipai)
   PLUGIN_ID=sceny.paperclipai
   HARNESS_DEV=/opt/harness/paperclipai/dev
+  ;;
+sceny/omarchy-gha-runners)
+  PLUGIN_ID=jca.gha-runners
+  HARNESS_DEV=/opt/harness/dev
+  OWN_DEV=0
   ;;
 *)
   printf '[sandbox] unknown repository %s\n' "$REPO" >&2
@@ -75,7 +82,7 @@ fi
 # The checks come from Sceny's develop (the repository's own), so a commit
 # cannot loosen the checks it is judged by. `--harness pr` keeps the commit's
 # own dev/ (for a change to dev/ itself).
-if [[ $HARNESS == develop ]]; then
+if [[ $HARNESS == develop && $OWN_DEV == 1 ]]; then
   rm -rf "$SRC/dev"
   cp -a "$HARNESS_DEV" "$SRC/dev"
 fi
@@ -93,6 +100,15 @@ git_tree() { # [dir] [sha]
       git add -f -A . &&
       git commit -q -m "sandbox: $sha"
   ) >>"$OUT/logs/$UNIT.git.log" 2>&1
+}
+
+# A repository without a dev/ of its own gets the image's rig after its git
+# tree is made: untracked and excluded, so the rig's package (the tracked and
+# not-ignored files) stays the plugin's own files.
+add_rig() {
+  ((OWN_DEV == 0)) || return 0
+  rm -rf "$SRC/dev" && cp -a "$HARNESS_DEV" "$SRC/dev" && mkdir -p "$SRC/.git/info" &&
+    printf '/dev/\n' >>"$SRC/.git/info/exclude"
 }
 
 # The base (--base) is only files the script installs and upgrades from; its
@@ -125,6 +141,7 @@ status=0
 case $UNIT in
 unit-model) unit unit-model bash -c 'node --test tests/*.test.js' || status=$? ;;
 unit-bridge) unit unit-bridge bash -c 'python3 -m unittest discover -s tests -v' || status=$? ;;
+gha-tests) unit gha-tests node --test test/ || status=$? ;;
 qml-parse)
   unit qml-parse bash -c 'fmt=/usr/lib/qt6/bin/qmlformat; for f in *.qml; do "$fmt" "$f" >/dev/null || { echo "$f does not parse"; exit 1; }; done' || status=$?
   ;;
@@ -145,6 +162,7 @@ rig-ci | script)
   ;;&
 rig-ci)
   git_tree || exit "$E_PREPARE"
+  add_rig || exit "$E_PREPARE"
   seed_rig
   # the rig's compositor start-up race is lost more often in a container
   RIG_COMPOSITOR_OUTSIDE_NS=1 RIG_COMPOSITOR_ATTEMPTS=60 unit rig-ci env dev/rig ci --evidence "$OUT/rig" || status=$?
@@ -154,6 +172,7 @@ script)
   # Exits 0 only when the rig came up and the QA script exited 0.
   [[ -r /in/script.sh ]] || exit "$E_PREPARE"
   git_tree || exit "$E_PREPARE"
+  add_rig || exit "$E_PREPARE"
   unpack_base || exit "$E_PREPARE"
   seed_rig
   if RIG_COMPOSITOR_OUTSIDE_NS=1 RIG_COMPOSITOR_ATTEMPTS=60 unit script-up env dev/rig up --owner none --ttl 3000; then

@@ -123,7 +123,7 @@ rig_up_cleanup_on_failure() {
 }
 
 cmd_up() {
-  local ttl=${RIG_TTL:-$RIG_DEFAULT_TTL} phone=1 install=1
+  local ttl=${RIG_TTL:-$RIG_DEFAULT_TTL} phone=${RIG_PHONE:-1} install=1
   while (($#)); do
     case $1 in
     --no-phone) phone=0 ;;
