@@ -1,8 +1,8 @@
 #!/bin/bash
-# Self-test of the rig's lease, keeper, ps, reap and `cold end`. Sourced by
-# dev/rig (`dev/rig selftest`, or `dev/rig selftest cold` for the cold end's
-# part alone). Needs no compositor, no emulator and no desktop, so it runs
-# anywhere, CI included.
+# Self-test of the rig's lease, keeper, ps, reap, `cold end` and the phone's
+# APK cache. Sourced by dev/rig (`dev/rig selftest`, or `dev/rig selftest cold`
+# for the cold end's part alone). Needs no compositor, no emulator and no
+# desktop, so it runs anywhere, CI included.
 #
 # It builds stand-in rigs: a session dir, a state file, a lease, a keeper and a
 # few tagged `sleep` processes, one of them detached into its own session the
@@ -129,6 +129,30 @@ st_selftest_cold() {
   st_check "and the shell is not restarted" st_expr "! grep -q '^shell' '$s/calls'"
 }
 
+st_apk() {
+  # st_apk <dir> <seed content> — rig_kdc_apk with a seed cache holding that
+  # content, a pin on "good", a URL that cannot answer and no apksigner.
+  # Prints the cache's file and the verb's status; the seed must stay as it was.
+  (
+    RIG_TMP_ROOT=$1/root RIG_KDC_APK_SEED_DIR=$1/seed RIG_ANDROID_SDK=$1/sdk
+    RIG_KDC_APK_NAME=stand-in.apk RIG_KDC_APK_URL=http://127.0.0.1:9/none
+    RIG_KDC_APK_SHA256=$(printf good | sha256sum | cut -d' ' -f1)
+    mkdir -p "$RIG_KDC_APK_SEED_DIR" "$RIG_ANDROID_SDK"
+    printf '%s' "$2" >"$RIG_KDC_APK_SEED_DIR/stand-in.apk"
+    rig_kdc_apk >/dev/null 2>&1
+    printf '%s %s %s\n' "$?" "$(cat "$RIG_TMP_ROOT/cache/stand-in.apk" 2>/dev/null || printf -)" \
+      "$(<"$RIG_KDC_APK_SEED_DIR/stand-in.apk")"
+  )
+}
+
+st_selftest_apk() {
+  rig_say "The phone's APK with no network: the image's cache"
+  st_check "a seed with the pinned hash is taken, and no download is tried" \
+    st_expr "[[ \$(st_apk '$1/good' good) == '0 good good' ]]"
+  st_check "a seed with another hash is refused, and the seed is left as it was" \
+    st_expr "[[ \$(st_apk '$1/bad' evil) == '1 - evil' ]]"
+}
+
 st_expr() { eval "$1"; }
 st_none_of() { st_wait 5 st_no_tagged "$1"; }
 st_no_tagged() { [[ -z $(rig_tagged_pids "$1") ]]; }
@@ -231,6 +255,7 @@ cmd_selftest() {
   st_check "rig B's processes are gone" st_none_of "$b"
   st_check "verify-clean passes with no rigs" cmd_verify_clean
 
+  st_selftest_apk "$scratch/apk"
   st_selftest_cold "$scratch/cold-rigs"
 
   # The stand-in owners and anything else this test started.
