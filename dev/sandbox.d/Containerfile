@@ -14,7 +14,7 @@
 
 # archlinux:latest of 2026-10-12
 FROM docker.io/library/archlinux@sha256:363129b67b2bc6c5a634f8fb4961a7e2eba213a2ec075d159127b1260290a722 AS base
-ARG ARCHIVE_DATE=2026/10/19
+ARG ARCHIVE_DATE=2026/12/04
 RUN printf 'Server = https://archive.archlinux.org/repos/%s/$repo/os/$arch\n' "$ARCHIVE_DATE" >/etc/pacman.d/mirrorlist \
  && sed -i 's/^#\?ParallelDownloads.*/ParallelDownloads = 5/; s/^DownloadUser/#DownloadUser/' /etc/pacman.conf \
  && pacman -Syu --noconfirm --needed \
@@ -25,21 +25,24 @@ RUN printf 'Server = https://archive.archlinux.org/repos/%s/$repo/os/$arch\n' "$
       libpulse nss alsa-lib libxkbcommon xorg-xwayland xdg-utils which inotify-tools wl-clipboard \
  && pacman -Scc --noconfirm
 
-# Install quickshell from Omarchy repository with sha256 verification
+# Quickshell, Hyprland and the aquamarine it links from Omarchy's repository,
+# as the host has them, with sha256 verification
 RUN set -e; cd /tmp; \
-    curl -fsSLo qs.pkg https://pkgs.omarchy.org/stable/x86_64/quickshell-0.3.2.r7.g2b4501a-1-x86_64.pkg.tar.zst; \
-    echo "f9f813213597d1ee25e16860ed326e810857810460c09ee87d06bc3b655c2da1  qs.pkg" | sha256sum -c -; \
-    pacman -U --noconfirm qs.pkg; rm -f qs.pkg; pacman -Scc --noconfirm
+    get() { curl -fsSLo "$1" "https://pkgs.omarchy.org/stable/x86_64/$2-x86_64.pkg.tar.zst"; echo "$3  $1" | sha256sum -c -; }; \
+    get qs.pkg quickshell-0.3.2.r7.g2b4501a-15 4230a700b2cf968a62f3082443b8164d2c23bde8827644740a1016e54dc2f844; \
+    get aq.pkg aquamarine-0.16.0-1.3 959fab7e6a2ce3ef216349c36a981de87855bcf1cd679631339e2e3ae7f4aa8f; \
+    get hl.pkg hyprland-0.57.2-12 aa76e0245a032cf3b43da0115ef43d81568c394c9169f8d7ba2ac8e78ecf11c3; \
+    pacman -U --noconfirm qs.pkg aq.pkg hl.pkg; rm -f qs.pkg aq.pkg hl.pkg; pacman -Scc --noconfirm
 
 # Omarchy's shell and commands: the two packages' files, not their desktop
 # dependencies (display manager, bootloader, snapshots).
 ARG OMARCHY_REPO=https://pkgs.omarchy.org/stable/x86_64
-ARG OMARCHY_VERSION=4.5.0-3
+ARG OMARCHY_VERSION=4.6.0-1
 RUN set -e; cd /tmp; \
     curl -fsSLo omarchy.pkg "$OMARCHY_REPO/omarchy-$OMARCHY_VERSION-x86_64.pkg.tar.zst"; \
     curl -fsSLo settings.pkg "$OMARCHY_REPO/omarchy-settings-$OMARCHY_VERSION-x86_64.pkg.tar.zst"; \
-    echo "bfe75d086c8b5c919280372afdd72e8cc7b0f66745f052d826b5a588fdad33eb  omarchy.pkg" | sha256sum -c -; \
-    echo "14a4f0cae0717df80fe2c08e7a3b0ba37b3935f09b31904d94c25b6baa141a87  settings.pkg" | sha256sum -c -; \
+    echo "1ff1aff29d8b2ea33c1267c6998f3192f44cddb3a04924469c4964942bae5091  omarchy.pkg" | sha256sum -c -; \
+    echo "f9626d25a57adfa1934e0dc5a296a29458be1ff62eee066f33ff27015344bc36  settings.pkg" | sha256sum -c -; \
     for f in omarchy.pkg settings.pkg; do bsdtar -xf $f -C / --exclude '.PKGINFO' --exclude '.MTREE' --exclude '.BUILDINFO' --exclude '.INSTALL'; done; \
     rm -f /tmp/*.pkg
 
