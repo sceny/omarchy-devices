@@ -4,6 +4,16 @@ name: review-on-head
 # the head commit itself, not an older one, and not a dismissed one. A new push
 # needs a new review. Whether a failing check blocks the merge is the branch
 # protection's setting, not this file's.
+# Each event starts its own run, and the branch protection counts every run on the
+# head: the push run, which fails before any review exists, stays red beside a
+# review run that passes. So a run that finds a review re-runs this workflow's
+# failed runs on the same head; each re-run reads the reviews as they are now and
+# passes. A failing run re-runs nothing, so a dismissal keeps its red until a new
+# review. A run started before this one and still going is waited for (two
+# minutes at most), so a push run that reads the reviews just before a review
+# lands is not missed; a run started after this one does its own re-run. A fork's
+# review run has a read-only token: there the re-run is refused, said in the log,
+# and the red run is re-run by hand.
 
 on:
   pull_request:
@@ -19,6 +29,9 @@ jobs:
     if: github.event.pull_request.base.ref == 'develop'
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      pull-requests: read
+      actions: write
     steps:
       - name: A review on the head commit
         env:
@@ -34,3 +47,24 @@ jobs:
             echo "No review is posted on the head commit $HEAD. Review the change on this head."
             exit 1
           fi
+      - name: Re-run this check's failed runs on the head
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+          SELF: ${{ github.run_id }}
+        run: |
+          runs="repos/$REPO/actions/workflows/review-on-head.yml/runs?head_sha=$HEAD"
+          for _ in $(seq 24); do
+            going=$(gh api --paginate "$runs" --jq "[.workflow_runs[] | select(.id < $SELF and .status != \"completed\")] | length" | jq -s add)
+            [ "$going" -eq 0 ] && break
+            echo "waiting for $going earlier run(s) on $HEAD"
+            sleep 5
+          done
+          ids=$(gh api --paginate "$runs&status=failure" \
+            --jq ".workflow_runs[] | select(.id != $SELF) | .id")
+          for id in $ids; do
+            echo "re-running failed run $id on $HEAD"
+            gh api -X POST "repos/$REPO/actions/runs/$id/rerun" >/dev/null \
+              || echo "::warning::run $id could not be re-run; re-run it by hand"
+          done

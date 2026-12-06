@@ -40,6 +40,9 @@ WRITE_ALLOWED = {
     ("develop-notice.yml", "notice"): {
         "issues": "opens an issue, assigned to the pusher (the pull request's author for a merge queue's bot), when the public-text check fails on a push to develop",
     },
+    ("review-on-head.yml", "review-on-head"): {
+        "actions": "re-runs this check's own failed runs on the head once a run finds a review on it, so the red push run does not block a reviewed head",
+    },
 }
 
 # An expression in a run line is shell the author of its value writes, unless
