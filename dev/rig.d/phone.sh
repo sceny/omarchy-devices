@@ -270,9 +270,19 @@ rig_emulator_wait_boot() {
 
 rig_kdc_apk() {
   # The pinned APK, fetched once, checked every time. Printed path, or failure.
+  # A sandbox has no network: its image carries the APK in a read-only cache,
+  # taken before any download and checked like a downloaded one.
   local dir="$RIG_TMP_ROOT/cache" apk got signer
+  local seed="${RIG_KDC_APK_SEED_DIR:-/opt/sandbox/cache}/$RIG_KDC_APK_NAME"
   apk="$dir/$RIG_KDC_APK_NAME"
   mkdir -p "$dir"
+  if [[ ! -s $apk && -s $seed ]]; then
+    rig_step "taking $RIG_KDC_APK_NAME from $seed"
+    cp "$seed" "$apk.part" && mv "$apk.part" "$apk" || {
+      rm -f "$apk.part"
+      return 1
+    }
+  fi
   if [[ ! -s $apk ]]; then
     rig_step "downloading $RIG_KDC_APK_NAME (once)"
     curl -fsSL --max-time 300 -o "$apk.part" "$RIG_KDC_APK_URL" || {
