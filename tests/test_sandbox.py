@@ -512,7 +512,7 @@ class Profiles(unittest.TestCase):
         for stage in ("devices", "paperclipai"):
             with self.subTest(stage=stage):
                 runs = re.findall(r"(?ms)^RUN .*?(?<!\\)$", self.stages[stage])
-                self.assertIn('setcap -r "$f"', runs[-1])
+                self.assertIn("setcap -r", runs[-1])
                 self.assertIn("file capabilities left", runs[-1])
                 self.assertIn("-xdev", runs[-1])
 

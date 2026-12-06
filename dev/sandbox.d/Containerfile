@@ -87,8 +87,8 @@ ENV ANDROID_SDK_ROOT=/opt/android-sdk ANDROID_HOME=/opt/android-sdk
 # refuses to exec a file whose effective capabilities it cannot grant (EPERM;
 # labwc ships cap_sys_nice=ep). Stripped after the last package; the build
 # fails if one is left.
-RUN set -e; caps() { find / -xdev -type f -perm /111 -exec sh -c 'for f; do [ -z "$(getcap "$f")" ] || printf "%s\\n" "$f"; done' sh {} +; }; \
-    caps | while IFS= read -r f; do setcap -r "$f"; done; \
+RUN set -e; caps() { find / -xdev -type f -perm /111 -exec getcap {} +; }; \
+    caps | while IFS= read -r line; do setcap -r "${line%% cap_*}"; done; \
     left=$(caps); [ -z "$left" ] || { echo "file capabilities left: $left" >&2; exit 1; }
 
 # Sceny's own develop, dev/ only: the harness a run uses, never the commit's.
@@ -115,8 +115,8 @@ RUN set -e; cd /opt/paperclipai-cli; npm ci --omit=dev --ignore-scripts --no-aud
 # refuses to exec a file whose effective capabilities it cannot grant (EPERM;
 # labwc ships cap_sys_nice=ep). Stripped after the last package; the build
 # fails if one is left.
-RUN set -e; caps() { find / -xdev -type f -perm /111 -exec sh -c 'for f; do [ -z "$(getcap "$f")" ] || printf "%s\\n" "$f"; done' sh {} +; }; \
-    caps | while IFS= read -r f; do setcap -r "$f"; done; \
+RUN set -e; caps() { find / -xdev -type f -perm /111 -exec getcap {} +; }; \
+    caps | while IFS= read -r line; do setcap -r "${line%% cap_*}"; done; \
     left=$(caps); [ -z "$left" ] || { echo "file capabilities left: $left" >&2; exit 1; }
 
 # Sceny's own develop (dev/sandbox.d only: the units and the verdict) and
