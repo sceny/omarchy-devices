@@ -485,14 +485,39 @@ class Profiles(unittest.TestCase):
             cls.script = f.read()
         with open(CONTAINERFILE) as f:
             text = f.read()
-        parts = re.split(r"(?m)^FROM .* AS (\w+)$", text)
+        parts = re.split(r"(?m)^FROM .* AS ([\w-]+)$", text)
         cls.stages = {k: re.sub(r"(?m)^#.*$", "", v) for k, v in zip(parts[1::2], parts[2::2])}
 
     def test_each_repository_has_its_own_image(self):
-        self.assertIn("SB_PROFILES=(devices paperclipai)", self.script)
+        self.assertIn("SB_PROFILES=(devices paperclipai gha-runners)", self.script)
         self.assertIn("sceny/omarchy-devices) echo devices", self.script)
         self.assertIn("sceny/omarchy-paperclipai) echo paperclipai", self.script)
-        self.assertEqual(set(self.stages), {"base", "devices", "paperclipai"})
+        self.assertIn("sceny/omarchy-gha-runners) echo gha-runners", self.script)
+        self.assertEqual(set(self.stages), {"base", "devices", "paperclipai", "gha-runners"})
+
+    def test_gha_runners_image_is_the_base_and_the_rig(self):
+        body = self.stages["gha-runners"].lower()
+        for word in ("android", "kdeconnect", "scrcpy", "sshfs", "jdk", "paperclip", "postgresql", "npm", "pacman"):
+            with self.subTest(word=word):
+                self.assertNotIn(word, body)
+        self.assertIn("copy harness/dev/sandbox.d/gha-runners/rig.conf /opt/harness/dev/rig.conf", body)
+
+    def test_gha_runners_rig_is_its_plugin_and_has_no_phone(self):
+        with open(os.path.join(ROOT, "dev", "sandbox.d", "gha-runners", "rig.conf")) as f:
+            conf = f.read()
+        self.assertIn('RIG_PLUGIN_ID="jca.gha-runners"', conf)
+        self.assertRegex(conf, r"(?m)^RIG_PHONE=0$")
+        with open(os.path.join(ROOT, "dev", "rig")) as f:
+            self.assertIn("phone=${RIG_PHONE:-1}", f.read())
+
+    def test_a_gha_runners_commit_gets_the_rig_untracked_after_its_git_tree(self):
+        with open(os.path.join(ROOT, "dev", "sandbox.d", "inside.sh")) as f:
+            inside = f.read()
+        self.assertIn("printf '/dev/\\n' >>\"$SRC/.git/info/exclude\"", inside)
+        for unit in ("rig-ci)\n", "script)\n"):
+            with self.subTest(unit=unit):
+                body = inside[inside.rindex(unit):]
+                self.assertLess(body.index("git_tree ||"), body.index("add_rig ||"))
 
     def test_devices_image_has_no_paperclip(self):
         for word in ("paperclip", "postgresql", "npm"):
@@ -509,7 +534,7 @@ class Profiles(unittest.TestCase):
     def test_each_image_strips_file_capabilities_after_its_last_package(self):
         # Every unit runs with --cap-drop all: a file capability with the
         # effective bit (labwc's cap_sys_nice=ep) makes its exec fail (EPERM).
-        for stage in ("devices", "paperclipai"):
+        for stage in ("devices", "paperclipai", "gha-runners"):
             with self.subTest(stage=stage):
                 runs = re.findall(r"(?ms)^RUN .*?(?<!\\)$", self.stages[stage])
                 self.assertIn("setcap -r", runs[-1])
@@ -584,6 +609,18 @@ class DevSide(unittest.TestCase):
         with open(DEVSIDE) as f:
             text = f.read()
         self.assertNotIn("/work/src/dev/sandbox.d", text)
+
+    def test_only_a_tree_without_dev_gets_the_images_rig_and_git_ignores_it(self):
+        with open(DEVSIDE) as f:
+            text = f.read()
+        self.assertIn("[[ ! -e /work/incoming/dev && -x /opt/harness/dev/rig", text)
+        self.assertIn("printf '/dev/\\n' >>/work/incoming/.git/info/exclude", text)
+        self.assertLess(text.index('git commit -q -m "sandbox dev tree"'), text.index("cp -a /opt/harness/dev"))
+
+    def test_up_takes_no_phone(self):
+        with open(DEVSIDE) as f:
+            text = f.read()
+        self.assertIn('exec dev/rig up "${phone[@]}" --owner none', text)
 
 
 class TreeTar(unittest.TestCase):

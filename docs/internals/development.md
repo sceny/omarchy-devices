@@ -42,7 +42,10 @@ only inside it. Two modes:
 SDK, KDE Connect and the build tools `dev/soak` needs, and nothing of
 Paperclip. `sceny/omarchy-paperclipai`'s image holds Paperclip's server (the
 `paperclipai` CLI, from a lockfile), Postgres and npm, and nothing of Android
-or KDE Connect. Both build from one `Containerfile` on a common base image,
+or KDE Connect. `sceny/omarchy-gha-runners`' image holds nothing beyond the
+base and this repository's rig (`dev/rig`, with
+`dev/sandbox.d/gha-runners/rig.conf`: plugin `jca.gha-runners`, no phone),
+because that repository has no `dev/` of its own. All build from one `Containerfile` on a common base image,
 `sceny-sandbox-base` (Arch at a snapshot date, Hyprland, Quickshell,
 Omarchy's shell, the sandbox user), built first and tagged on its own; a
 profile that does not start with exactly the base's layers fails the build.
@@ -50,7 +53,7 @@ profile that does not start with exactly the base's layers fails the build.
 No container of either has a network, so the Paperclip server in a run is a
 throwaway instance on loopback with no route out.
 
-`dev/sandbox build [--profile devices|paperclipai|all]` makes the base and the images from
+`dev/sandbox build [--profile devices|paperclipai|gha-runners|all]` makes the base and the images from
 pinned sources (once, and after develop's `dev/` changes); `dev/sandbox pins`
 fails while an image's Omarchy, Hyprland or Quickshell is behind this
 machine's; `dev/sandbox status` shows the images and the limits;
@@ -123,7 +126,7 @@ picture that fails is listed; other image formats are refused. The default
 repository is refused.
 
 ```bash
-dev/sandbox build [--profile devices|paperclipai]  # once; a develop run builds again when develop's dev/ changes
+dev/sandbox build [--profile devices|paperclipai|gha-runners]  # once; a develop run builds again when develop's dev/ changes
 dev/sandbox run sceny/omarchy-devices <40-hex sha> # tests + dev/rig ci, results in ~/.local/share/sceny-sandbox/results/<sha>-<time>
 dev/sandbox run <repo> <sha> --steps tests         # unit tests only, no device passed in
 dev/sandbox run sceny/omarchy-paperclipai <sha>    # Paperclip's plugin: test/run_all.sh, dev/rig selftest, rig-ci
@@ -140,8 +143,11 @@ dev/sandbox verify-clean                           # nothing left behind
 - **The units belong to the repository.** Devices: `unit-model`,
   `unit-bridge`, `qml-parse`, `manifest`. `sceny/omarchy-paperclipai`:
   `pc-tests` (`test/run_all.sh`), `pc-selftest` (`dev/rig selftest`),
-  `qml-parse`, `manifest`. Both: `rig-ci`, `script`. Any other repository is
-  refused. Paperclip's image holds its own `dev/` from the branch `develop` of
+  `qml-parse`, `manifest`. `sceny/omarchy-gha-runners`: `gha-tests`
+  (`node --test test/`), `qml-parse`, `manifest`. All: `rig-ci`, `script`. Any other repository is
+  refused. GHA Runners' commit has no `dev/`: its rig units get the image's rig
+  beside the tree, untracked and excluded from git, so the package the rig
+  installs is the plugin's own files. Paperclip's image holds its own `dev/` from the branch `develop` of
   its mirror (`dev/sandbox build` takes only that `develop`), so a Paperclip
   run is never judged by Devices' checks. Its rig finds the CLI
   in the image (`paperclipai`, installed from a lockfile,
@@ -227,6 +233,21 @@ its own image: `dev/sandbox dev start --repo sceny/omarchy-paperclipai`, then
 `dev sync --tree <its checkout>` (refused when the tree's `manifest.json` is
 another plugin's), `dev exec -- bash test/run_all.sh`, `dev rig selftest`,
 `dev up`. Its rig has no `record` verb.
+
+`sceny/omarchy-gha-runners` (`jca.gha-runners`) has no `dev/` and no pool in
+the session. `dev sync` puts the image's rig beside its tree (untracked, so
+not in the package); its rig has no phone. The plugin runs
+`$HOME/.local/share/gha-runner/bin/gha-runnerctl`, and the plugin's own
+`test/rig/install` puts a stand-in there in the rig's HOME, replaying recorded
+frames as `busy`, `idle` or `off`:
+
+```bash
+dev/sandbox dev start --repo sceny/omarchy-gha-runners
+dev/sandbox dev sync --tree <its checkout>
+dev/sandbox dev up --no-phone
+dev/sandbox dev rig exec -- bash -c 'test/rig/install "$HOME" busy'   # or idle, off
+dev/sandbox dev rig exec -- bash -c 'cat "$HOME"/.local/share/gha-runner/fixture/.n-{json,stats}'   # calls so far
+```
 
 ```bash
 dev/sandbox dev start [--ttl 3600] [--wait 900]     # prints the session id; at most two rigs at once (runs' included):

@@ -4,13 +4,15 @@
 # script) in a rootless podman container that cannot reach the owner.
 #
 # Usage:
-#   dev/sandbox build [--profile devices|paperclipai|all] [--ref REV]
+#   dev/sandbox build [--profile devices|paperclipai|gha-runners|all] [--ref REV]
 #                                        build the common base image (Arch, Hyprland, Quickshell, Omarchy),
 #                                        then the image of a profile (default all) on it, from pinned sources:
 #                                        devices = the emulator and Android SDK, from REV's dev/;
 #                                        paperclipai = Paperclip's server and Postgres, from REV's
 #                                        dev/sandbox.d and sceny/omarchy-paperclipai's dev/ at its develop
-#                                        (never another branch: a branch can hold contributor commits).
+#                                        (never another branch: a branch can hold contributor commits);
+#                                        gha-runners = the base and REV's dev/rig, with
+#                                        dev/sandbox.d/gha-runners/rig.conf (no phone).
 #                                        Each image holds only its own tools.
 #   dev/sandbox run <repo> <sha> [--out DIR] [--steps tests,rig,script] [--script FILE]
 #                  [--harness develop|pr] [--timeout SECONDS] [--from LOCAL_REPO] [--base SHA]
@@ -63,7 +65,7 @@
 #     dropped.
 #   * Every unit (a repository's tests: for Devices unit-model, unit-bridge,
 #     qml-parse, manifest; for Paperclip pc-tests, pc-selftest, qml-parse,
-#     manifest; then rig-ci, script) runs in a container of its own, from a fresh unpack of the commit and
+#     manifest; for GHA Runners gha-tests, qml-parse, manifest; then rig-ci, script) runs in a container of its own, from a fresh unpack of the commit and
 #     develop's dev/. The verdict is the container's exit code, taken by this
 #     script on the host; it writes results.tsv and summary.json itself. A
 #     pass says the checks ran and exited 0: it does not make the commit safe
@@ -153,14 +155,16 @@ E_SANDBOX=72   # a unit the host failed itself (output over a limit, no time lef
 # Repositories whose pull requests this sandbox runs, and the profile each one
 # runs in: an image of its own that holds only what that repository needs
 # (Devices: the emulator and the Android SDK; Paperclip: its server and
-# Postgres). Neither image has the other's tools.
-SB_REPOS=(sceny/omarchy-devices sceny/omarchy-paperclipai)
-SB_PROFILES=(devices paperclipai)
+# Postgres; GHA Runners: nothing beyond the base, and Devices' rig). No image
+# has another's tools.
+SB_REPOS=(sceny/omarchy-devices sceny/omarchy-paperclipai sceny/omarchy-gha-runners)
+SB_PROFILES=(devices paperclipai gha-runners)
 
 profile_of() { # <repo>
   case $1 in
   sceny/omarchy-devices) echo devices ;;
   sceny/omarchy-paperclipai) echo paperclipai ;;
+  sceny/omarchy-gha-runners) echo gha-runners ;;
   *) return 1 ;;
   esac
 }
@@ -263,14 +267,14 @@ cmd_build() {
       shift
       ;;
     --profile)
-      profile=${2:?--profile needs devices, paperclipai or all}
+      profile=${2:?--profile needs devices, paperclipai, gha-runners or all}
       shift
       ;;
     *) die "build: unknown option $1" ;;
     esac
     shift
   done
-  [[ $profile == all || $profile == devices || $profile == paperclipai ]] || die "build: --profile is devices, paperclipai or all"
+  [[ $profile == all ]] || valid_profile "$profile" || die "build: --profile is devices, paperclipai, gha-runners or all"
   require_tools
   local sha pc_sha=""
   sha=$(read_ref "$SB_REPO_ROOT" "$ref^{commit}") ||
@@ -314,8 +318,8 @@ develop_current() { # <profile> <sha> <command> <what else to do>
   die "$3: $path at this checkout's $SB_DEVELOP (${sha:0:12}) is not GitHub's develop's (${SB_GH_DEVELOP:0:12}); run 'git -C $SB_REPO_ROOT fetch origin develop' and again, $4"
 }
 
-# What a profile's image takes from dev/, as git tree hashes: the devices image
-# copies this repository's dev/; the paperclipai image copies its dev/sandbox.d
+# What a profile's image takes from dev/, as git tree hashes: the devices and
+# gha-runners images copy from this repository's dev/; the paperclipai image copies its dev/sandbox.d
 # and omarchy-paperclipai's dev/. Two commits with the same trees build the
 # same harness, so a develop commit that leaves them alone needs no new image.
 harness_tree() { # <profile> <sha> [paperclipai sha]
@@ -418,6 +422,12 @@ build_images() ( # <sha> <devices|paperclipai|all> [paperclipai sha]
 valid_repo() {
   local repo=$1 allowed
   for allowed in "${SB_REPOS[@]}"; do [[ $repo == "$allowed" ]] && return 0; done
+  return 1
+}
+
+valid_profile() {
+  local profile=$1 known
+  for known in "${SB_PROFILES[@]}"; do [[ $profile == "$known" ]] && return 0; done
   return 1
 }
 
@@ -761,6 +771,7 @@ units_of_step() { # <repo> <step>
     case $1 in
     sceny/omarchy-devices) echo unit-model unit-bridge qml-parse manifest ;;
     sceny/omarchy-paperclipai) echo pc-tests pc-selftest qml-parse manifest ;;
+    sceny/omarchy-gha-runners) echo gha-tests qml-parse manifest ;;
     esac
     ;;
   rig) echo rig-ci ;;
@@ -889,7 +900,7 @@ cmd_run() {
   SB_RUN_IMAGE=$(image_of "$profile")
   pm image exists "$SB_RUN_IMAGE" || die "run: no $profile image; run 'dev/sandbox build --profile $profile' first"
   # Devices only for the steps that run the rig: the tests step gets none.
-  # The emulator needs /dev/kvm; Paperclip's rig has no emulator and gets none.
+  # The emulator needs /dev/kvm; the other rigs have no emulator and get none.
   local devices=()
   if [[ $steps == *rig* || $steps == *script* ]]; then
     if [[ $profile == devices ]]; then
@@ -1177,7 +1188,7 @@ dev_exec() {
 }
 
 # Adds to the caller's devices array: what the profile's rig needs from the host.
-# The emulator needs /dev/kvm; Paperclip's rig has none. Both need a render node.
+# The emulator needs /dev/kvm; the other rigs have none. All need a render node.
 dev_devices() { # <profile>
   if [[ $1 == devices ]]; then
     [[ -c /dev/kvm && -r /dev/kvm && -w /dev/kvm ]] ||
@@ -1282,6 +1293,7 @@ dev_sync() {
   case $DEV_PROFILE in
   devices) want_id=sceny.devices ;;
   paperclipai) want_id=sceny.paperclipai ;;
+  gha-runners) want_id=jca.gha-runners ;;
   esac
   [[ ! -L $tree/manifest.json ]] || die "dev sync: $tree/manifest.json is a link; a plugin's manifest is a file in its own tree"
   id_found=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1] + "/manifest.json")).get("id", ""))' "$tree" 2>/dev/null)
