@@ -506,6 +506,16 @@ class Profiles(unittest.TestCase):
                 self.assertNotIn(word, self.stages["base"].lower())
                 self.assertNotIn(word, self.stages["paperclipai"].lower())
 
+    def test_each_image_strips_file_capabilities_after_its_last_package(self):
+        # Every unit runs with --cap-drop all: a file capability with the
+        # effective bit (labwc's cap_sys_nice=ep) makes its exec fail (EPERM).
+        for stage in ("devices", "paperclipai"):
+            with self.subTest(stage=stage):
+                runs = re.findall(r"(?ms)^RUN .*?(?<!\\)$", self.stages[stage])
+                self.assertIn("setcap -r", runs[-1])
+                self.assertIn("file capabilities left", runs[-1])
+                self.assertIn("-xdev", runs[-1])
+
     def test_the_paperclip_cli_comes_from_the_lockfile_only(self):
         body = self.stages["paperclipai"]
         self.assertIn("npm ci --omit=dev", body)
