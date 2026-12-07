@@ -1637,11 +1637,12 @@ case "$1 $2 $MH_MODE" in
 "lease acquire busy") echo "machine-host: queued: slots, position 1" >&2; exit 75 ;;
 "lease acquire "*) echo "l-1796600000-0a1b2c 4" ;;
 "lease bind unbound") echo "machine-host: unknown lease $3" >&2; exit 2 ;;
+"lease release "*) [ -s "$BUILD_PID" ] && kill -0 "$(cat "$BUILD_PID")" 2>/dev/null && echo "build still running at release" >>"$MH_LOG" ;;
 esac
 exit 0
 """
 
-    def run_sandbox(self, command, build="return 1", pgrep="", external="aaa111 Storage\\nbbb222 Up\\n", containers="", mh="grant", slice="slice_check() { :; }"):
+    def run_sandbox(self, command, build="return 1", pgrep="", external="aaa111 Storage\\nbbb222 Up\\n", containers="", mh="grant", slice="slice_check() { :; }", scope="", background=False, stop_s=1):
         # A dev session's container is Up; a build's working container is Storage.
         # ps --external lists both; plain ps lists podman's own containers only.
         mh_bin = os.path.join(self.tmp, "machine-host")
@@ -1654,6 +1655,9 @@ exit 0
             "require_tools() { :; }\n"
             "on_base() { :; }\n"
             f"{slice}\n"
+            # The build's scope: busy while $SCOPE_BUSY exists; a stop empties it unless it is stuck.
+            'scope_active() { [[ -e $SCOPE_BUSY ]]; }\n'
+            'scope_stop() { echo "scope stop $1" >>"$MH_LOG"; [[ -n $SCOPE_STUCK ]] || rm -f "$SCOPE_BUSY"; }\n'
             "pm() {\n"
             '  echo "$*" >>"$PM_LOG"\n'
             '  case "$1" in\n'
@@ -1664,7 +1668,12 @@ exit 0
             f"{command}\n"
         )
         env = {"SANDBOX_MACHINE_HOST": mh_bin, "PATH": self.path, "HOME": self.tmp, "SANDBOX_STATE": self.state, "PM_LOG": self.log, "FAKE_PGREP": pgrep, "FAKE_EXTERNAL": external, "FAKE_CONTAINERS": containers,
-               "MH_LOG": os.path.join(self.tmp, "mh.log"), "MH_MODE": mh}
+               "MH_LOG": os.path.join(self.tmp, "mh.log"), "MH_MODE": mh, "BUILD_PID": os.path.join(self.tmp, "build.pid"),
+               "SCOPE_BUSY": os.path.join(self.tmp, "scope.busy"), "SCOPE_STUCK": "1" if scope == "stuck" else "", "SANDBOX_BUILD_STOP_S": str(stop_s)}
+        if scope:
+            open(env["SCOPE_BUSY"], "w").close()
+        if background:
+            return subprocess.Popen(["bash", "-c", script], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env)
         return subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=60, env=env)
 
     def allocator(self):
@@ -1701,6 +1710,60 @@ exit 0
         self.assertNotEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertEqual(self.build_dirs(), [])
         self.assertEqual(self.pm_calls()[-1], "rm -f aaa111", self.pm_calls())
+
+    # A podman build that takes a moment to stop on SIGTERM and says when it has, or one
+    # that does not stop on it.
+    SLOW_BUILD = (
+        'bash -c \'trap "sleep 1; echo build ended >>\\"$MH_LOG\\"; exit 143" TERM; echo $$ >"$BUILD_PID"; while :; do sleep 0.1; done\'; return 1'
+    )
+    STUBBORN_BUILD = 'bash -c \'trap "" TERM; echo $$ >"$BUILD_PID"; while :; do sleep 0.1; done\'; return 1'
+
+    def stop_a_build(self, build, stop_s):
+        p = self.run_sandbox("cmd_build --ref HEAD --profile devices", build=build, background=True, stop_s=stop_s)
+        pid_file = os.path.join(self.tmp, "build.pid")
+        for _ in range(200):
+            if os.path.exists(pid_file) and os.path.getsize(pid_file):
+                break
+            time.sleep(0.1)
+        else:
+            p.kill()
+            self.fail("the build never started: " + "".join(p.communicate()))
+        with open(pid_file) as f:
+            build = int(f.read())
+        self.addCleanup(lambda: subprocess.run(["kill", "-KILL", str(build)], capture_output=True))  # a build left running by a failure
+        os.kill(p.pid, signal.SIGTERM)
+        out, err = p.communicate(timeout=60)
+        self.assertNotEqual(p.returncode, 0, out + err)
+        try:
+            with open(f"/proc/{build}/stat") as f:
+                state = f.read().rsplit(")", 1)[1].split()[0]
+        except FileNotFoundError:
+            state = "gone"
+        self.assertIn(state, ("gone", "Z"), "the podman build outlived its script")
+        calls = self.allocator()
+        self.assertNotIn("build still running at release", calls)
+        self.assertEqual(calls[-1], "lease release l-1796600000-0a1b2c", calls)
+        self.assertEqual(self.build_dirs(), [])
+        return calls, err
+
+    def test_a_stopped_build_gives_its_lease_back_only_once_its_podman_build_is_gone(self):
+        calls, _ = self.stop_a_build(self.SLOW_BUILD, stop_s=20)
+        self.assertLess(calls.index("build ended"), calls.index("lease release l-1796600000-0a1b2c"), calls)
+
+    def test_a_podman_build_that_ignores_sigterm_is_killed_before_the_lease_goes_back(self):
+        _, err = self.stop_a_build(self.STUBBORN_BUILD, stop_s=1)
+        self.assertIn("did not end on SIGTERM in 1s: killed", err)
+
+    def test_the_lease_goes_back_only_once_the_builds_scope_is_empty(self):
+        r = self.run_sandbox("cmd_build --ref HEAD --profile devices", build="return 0", scope="busy")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        calls = self.allocator()
+        self.assertEqual(calls[-2:], ["scope stop l-1796600000-0a1b2c", "lease release l-1796600000-0a1b2c"], calls)
+
+    def test_a_scope_that_does_not_empty_keeps_the_lease(self):
+        r = self.run_sandbox("cmd_build --ref HEAD --profile devices", build="return 0", scope="stuck")
+        self.assertIn("sceny-sandbox-build-l-1796600000-0a1b2c.scope still runs: lease l-1796600000-0a1b2c is kept", r.stderr)
+        self.assertNotIn("lease release l-1796600000-0a1b2c", self.allocator())
 
     def test_the_next_build_removes_what_a_killed_build_left_before_it_builds(self):
         self.leave_a_killed_build()
