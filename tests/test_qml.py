@@ -927,6 +927,49 @@ class QmldirListsEveryComponent(unittest.TestCase):
         self.assertEqual(self.used_by_name(sources, listed), [("Single", "Gone2"), ("Uses", "Gone")])
 
 
+class NoComponentShadowedByOmarchy(unittest.TestCase):
+    """An explicit import wins over a QML file's own folder, so a type the
+    shell's `qs.Ui` or `qs.Commons` adds with the name of one of ours replaces
+    ours in every file that imports that module. Ours then meets properties it
+    does not have, Panel.qml does not load and the panel's IPC target is gone
+    (Omarchy 4.6.0's `WheelScroll`). Read against the Omarchy installed here
+    (the sandbox's pinned one); with no Omarchy, there is nothing to compare.
+    The entry points load by path, never by name, so a shell type with their
+    name does not reach them."""
+
+    SHELL = os.environ.get("OMARCHY_SHELL_DIR", "/usr/share/omarchy/shell")
+
+    def module_types(self, text):
+        return {m.group(1) for m in re.finditer(r"^(?:singleton\s+)?(\w+)\s+\d+\.\d+\s+\S+\.qml\s*$", text, re.M)}
+
+    def imported_modules(self, sources):
+        return sorted({m.group(1) for t in sources.values() for m in re.finditer(r"^import\s+qs\.(\w+)\s*$", t, re.M)})
+
+    def shadowed(self, ours, modules):
+        """(module, name) for each of our components a module also defines."""
+        return sorted((mod, name) for mod, types in modules.items() for name in ours & types)
+
+    def test_no_component_has_the_name_of_a_shell_type(self):
+        sources = QmldirListsEveryComponent().shipped()
+        modules = {}
+        for mod in self.imported_modules(sources):
+            path = os.path.join(self.SHELL, mod, "qmldir")
+            if os.path.exists(path):
+                with open(path) as f:
+                    modules[mod] = self.module_types(f.read())
+        if not modules:
+            self.skipTest("no Omarchy shell at " + self.SHELL)
+        ours = {os.path.basename(p)[:-4] for p in sources} - QmldirListsEveryComponent.BY_PATH
+        self.assertEqual(self.shadowed(ours, modules), [])
+
+    def test_the_check_finds_a_shadowed_component(self):
+        sources = {"/x/A.qml": "import QtQuick\nimport qs.Ui\nItem { }", "/x/B.qml": "import qs.Commons\n"}
+        self.assertEqual(self.imported_modules(sources), ["Commons", "Ui"])
+        types = self.module_types("module qs.Ui\nWheelScroll 1.0 WheelScroll.qml\nsingleton Style 1.0 Style.qml\n")
+        self.assertEqual(types, {"WheelScroll", "Style"})
+        self.assertEqual(self.shadowed({"WheelScroll", "Mine"}, {"Ui": types}), [("Ui", "WheelScroll")])
+
+
 def text_items_not_plain(path):
     """file:line of each Text or Label that does not write `textFormat: Text.PlainText`
     itself (a child's line does not count). Qt's default, AutoText, renders a

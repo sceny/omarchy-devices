@@ -72,7 +72,7 @@ BorderSurface {
     boundsBehavior: Flickable.StopAtBounds
     flickableDirection: Flickable.VerticalFlick
     interactive: contentHeight > height
-    WheelScroll { flickable: flick; motion: card.motion }
+    WheelGlide { flickable: flick; motion: card.motion }
     ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
 
     // The overlay's own keyboard cursor, drawn once behind its groups.

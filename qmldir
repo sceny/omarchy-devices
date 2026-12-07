@@ -32,4 +32,4 @@ Skeleton 1.0 Skeleton.qml
 SmsService 1.0 SmsService.qml
 WaitButton 1.0 WaitButton.qml
 WaitRing 1.0 WaitRing.qml
-WheelScroll 1.0 WheelScroll.qml
+WheelGlide 1.0 WheelGlide.qml
