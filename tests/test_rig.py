@@ -309,6 +309,36 @@ class SelftestLeavesRealRigsAlone(Bash, unittest.TestCase):
         self.assertNotIn("is not a socket", out.stderr)
 
 
+class OnePhone(Bash, unittest.TestCase):
+    """A second emulator is refused before it starts: two did not fit in a
+    10 GB sandbox session, and the kernel killed qemu three times."""
+
+    def rig(self, name, phone, created_ago=0, ttl=0):
+        d = os.path.join(self.env["RIG_TMP_ROOT"], name)
+        os.makedirs(d)
+        with open(os.path.join(d, "rig.state"), "w") as f:
+            f.write(f"plugin_id=sceny.devices\nphone={phone}\nowner_pid=\ncreated={int(time.time()) - created_ago}\nttl={ttl}\n")
+
+    def running(self):
+        return self.bash("rig_phone_running; echo \"rc=$?\"\n").stdout.split()
+
+    def test_a_live_rig_with_a_phone_is_found(self):
+        self.rig("sceny.devices.20261207-000000.aaaaaa", 1)
+        self.assertEqual(self.running(), ["sceny.devices.20261207-000000.aaaaaa", "rc=0"])
+
+    def test_a_rig_without_a_phone_or_past_its_ttl_is_not(self):
+        self.rig("sceny.devices.20261207-000000.bbbbbb", 0)
+        self.rig("sceny.devices.20261207-000000.cccccc", 1, created_ago=600, ttl=60)
+        self.assertEqual(self.running(), ["rc=1"])
+
+    def test_up_asks_before_it_makes_anything(self):
+        with open(os.path.join(DEV, "rig")) as f:
+            up = f.read().split("cmd_up() {")[1].split("\n}\n")[0]
+        self.assertIn("((phone)) && phoned=$(rig_phone_running)", up)
+        self.assertLess(up.index("rig_phone_running"), up.index("rig_new_session_dir"))
+        self.assertLess(up.index("rig_phone_running"), up.index("rig_create_sandbox"))
+
+
 class ColdEnd(Bash, unittest.TestCase):
     """`dev/rig cold end` takes a cold rig back to warm (#535): the selftest's part for it."""
 

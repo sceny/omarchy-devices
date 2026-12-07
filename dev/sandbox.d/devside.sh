@@ -94,6 +94,10 @@ up)
     mkdir -p "$cache" && cp /opt/sandbox/cache/* "$cache"/ || die "no phone cache in the image"
   fi
   cd "$SRC" || die "no tree is synced yet (dev/sandbox dev sync)"
+  # One rig per session: the session's memory lease holds one emulator, and two
+  # do not fit in it. `rig up` refuses the same way.
+  id=$(rig_id)
+  [[ -z $id ]] || die "the session already has a rig ($id); 'rig down' first"
   exec dev/rig up "${phone[@]}" "${bare[@]}" --owner none --ttl "$ttl"
   ;;
 rig) rig "$@" ;;

@@ -89,8 +89,20 @@ systemctl --user show -p LoadState --value sandbox.slice   # prints: loaded
 ```
 
 `MemoryMax` is the total the sandboxes on the host may use together. Set it to the share of
-memory the host gives the sandbox, and never below one container's `SANDBOX_MEMORY` (10g by
-default).
+memory the host gives the sandbox, and never below the largest class limit below.
+
+**The memory lease.** Every container takes its memory from machine-host, the machine's
+allocator (`~/.local/share/machine-host/bin/machine-host`), before it starts, and gives it
+back when it ends: a `run` one `sandbox:device` lease (a rig or script step) or
+`sandbox:unit` (tests only) for all its units, a session `sandbox:session` for its TTL, a
+helper container (pictures, a video, the pin check) `sandbox:helper`. The container's
+memory is the lease's limit (`dev/sandbox status` lists them). A busy allocator stops the
+start with its reason and exit 75 (`dev start --wait` waits in its queue first); no
+allocator, or a refusal, exit 69. `/tmp` is a tmpfs charged to the same memory: beside the
+emulator it is the free space the emulator checks for before it boots (7.5 GiB, of which a
+booted rig uses about 1.2 GiB), elsewhere what the lease leaves beside the work. A session
+holds one rig and one emulator: a second `dev up`, or `dev/rig up` with a phone beside a
+running one, is refused, since two emulators do not fit in one lease.
 
 ### One exact commit: `dev/sandbox run`
 

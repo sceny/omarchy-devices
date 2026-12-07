@@ -156,6 +156,12 @@ cmd_up() {
   ))
   [[ -z $existing ]] ||
     rig_die "this owner already has a rig ($existing); run 'dev/rig down', or give the second one its own --owner"
+  # One phone per registry, whoever owns it: an emulator takes about 4 GiB, and the
+  # sandbox's memory lease holds one. A second is refused before it starts.
+  local phoned
+  if ((phone)) && phoned=$(rig_phone_running); then
+    rig_die "a rig with a phone runs already ($phoned): one emulator at a time, its memory is sized for one; run 'dev/rig down' on it, or bring this one up with --no-phone"
+  fi
 
   local session
   session=$(rig_new_session_dir)
