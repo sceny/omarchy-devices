@@ -286,6 +286,93 @@ class ShippedWorkflows(unittest.TestCase):
                 self.assertGreater(len(reason.split()), 4, "%s %s: say why" % (job, scope))
 
 
+class ReviewOnHead(unittest.TestCase):
+    """The review-on-head check counts only reviews on the head by someone with
+    write access to the repository, read from the collaborator permission: the
+    workflow's token sees a member whose organisation membership is private with
+    no MEMBER association. The step's own script runs, with `gh` answering from
+    fixtures."""
+
+    HEAD = "a" * 40
+    REPO = "owner/repo"
+    PR = "7"
+    # `gh api [--paginate] PATH [--jq FILTER]`, answered from FIXTURES (path ->
+    # pages); a path not there is a 404.
+    STUB = """#!/usr/bin/env python3
+import json, os, subprocess, sys
+args = sys.argv[1:]
+assert args[0] == "api", args
+path = next(a for a in args[1:] if a.startswith("repos/"))
+jq = args[args.index("--jq") + 1] if "--jq" in args else None
+pages = json.load(open(os.environ["FIXTURES"])).get(path)
+if pages is None:
+    sys.stderr.write("HTTP 404: Not Found\\n")
+    sys.exit(1)
+text = "".join(json.dumps(page) for page in pages)
+if jq:
+    text = subprocess.run(["jq", "-r", jq], input=text, capture_output=True, text=True, check=True).stdout
+sys.stdout.write(text)
+"""
+
+    def run_step(self, reviews, permissions):
+        with open(os.path.join(WORKFLOWS, "review-on-head.yml")) as handle:
+            tree = load(handle.read(), "review-on-head.yml")
+        steps = [s for s in tree["jobs"]["review-on-head"]["steps"] if s.get("name") == "A review on the head commit"]
+        self.assertEqual(len(steps), 1, "review-on-head.yml: the review step is not found")
+        script = steps[0]["run"][2]
+        prefix = os.path.join("repos", self.REPO)
+        fixtures = {"%s/pulls/%s/reviews" % (prefix, self.PR): reviews}
+        for login, permission in permissions.items():
+            fixtures["%s/collaborators/%s/permission" % (prefix, login)] = [{"permission": permission}]
+        with tempfile.TemporaryDirectory() as tmp:
+            stub = os.path.join(tmp, "gh")
+            with open(stub, "w") as handle:
+                handle.write(self.STUB)
+            os.chmod(stub, 0o755)
+            with open(os.path.join(tmp, "fixtures.json"), "w") as handle:
+                json.dump(fixtures, handle)
+            env = dict(os.environ, PATH=tmp + os.pathsep + os.environ["PATH"], FIXTURES=os.path.join(tmp, "fixtures.json"),
+                       REPO=self.REPO, PR=self.PR, HEAD=self.HEAD)
+            env.pop("BASH_ENV", None)  # a startup file could put another gh first
+            run = subprocess.run(["bash", "-e", "-c", script], env=env, capture_output=True, text=True)
+        return run.returncode, run.stdout + run.stderr
+
+    @staticmethod
+    def review(login, state="COMMENTED", association="NONE", commit=None):
+        return {"commit_id": commit or ReviewOnHead.HEAD, "state": state,
+                "author_association": association, "user": {"login": login}}
+
+    def test_a_writer_whose_membership_is_private_counts(self):
+        for permission in ("admin", "write"):
+            for association in ("CONTRIBUTOR", "NONE"):
+                for state in ("COMMENTED", "APPROVED"):
+                    with self.subTest(permission=permission, association=association, state=state):
+                        code, out = self.run_step([[self.review("member", state, association)]], {"member": permission})
+                        self.assertEqual(code, 0, out)
+                        self.assertIn("reviews on %s: 1" % self.HEAD, out)
+
+    def test_a_stranger_empty_comment_review_does_not_count(self):
+        for permission in ("read", "none", None):
+            with self.subTest(permission=permission):
+                permissions = {"stranger": permission} if permission else {}
+                code, out = self.run_step([[self.review("stranger", "COMMENTED", "MEMBER")]], permissions)
+                self.assertNotEqual(code, 0, out)
+                self.assertIn("reviews on %s: 0" % self.HEAD, out)
+
+    def test_a_review_on_another_commit_dismissed_or_by_a_deleted_account_does_not_count(self):
+        deleted = dict(self.review("member"), user=None)
+        for review in (self.review("member", commit="b" * 40), self.review("member", "DISMISSED"), deleted):
+            with self.subTest(review=review):
+                code, out = self.run_step([[review]], {"member": "admin"})
+                self.assertNotEqual(code, 0, out)
+
+    def test_every_page_is_read(self):
+        code, out = self.run_step([[self.review("stranger")], [self.review("member", "APPROVED")]],
+                                  {"stranger": "read", "member": "write"})
+        self.assertEqual(code, 0, out)
+        self.assertIn("reviews on %s: 1" % self.HEAD, out)
+
+
 class DevelopNotice(unittest.TestCase):
     """The notice's issue names each failing rule and where it is, never the text
     it matched: the checker's output in CI does not print the match, and the

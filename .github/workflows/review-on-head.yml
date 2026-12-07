@@ -39,9 +39,22 @@ jobs:
           REPO: ${{ github.repository }}
           PR: ${{ github.event.pull_request.number }}
           HEAD: ${{ github.event.pull_request.head.sha }}
+        # A review counts when its author can write to the repository. Its
+        # author_association does not say so here: this token sees a member whose
+        # organisation membership is private as CONTRIBUTOR or NONE. The
+        # collaborator permission does (admin, or write, which maintain reads as).
         run: |
-          count=$(gh api --paginate "repos/$REPO/pulls/$PR/reviews" \
-            | jq -s --arg head "$HEAD" '[.[][] | select(.commit_id == $head and (.state == "COMMENTED" or .state == "APPROVED"))] | length')
+          authors=$(gh api --paginate "repos/$REPO/pulls/$PR/reviews" \
+            | jq -rs --arg head "$HEAD" '[.[][] | select(.commit_id == $head and (.state == "COMMENTED" or .state == "APPROVED") and .user != null) | .user.login] | unique | .[]')
+          count=0
+          while read -r login; do
+            [ -n "$login" ] || continue
+            permission=$(gh api "repos/$REPO/collaborators/$login/permission" --jq .permission) || permission=none
+            echo "review on $HEAD by $login: $permission"
+            case "$permission" in
+              admin|write) count=$((count + 1)) ;;
+            esac
+          done <<< "$authors"
           echo "reviews on $HEAD: $count"
           if [ "$count" -eq 0 ]; then
             echo "No review is posted on the head commit $HEAD. Review the change on this head."
