@@ -470,22 +470,7 @@ cmd_check() {
   rig_guard_stubs
   rig_guard_hidden
 
-  rig_plugin_installed && omarchy plugin remove "$RIG_PLUGIN_ID" --yes >/dev/null 2>&1
-  rig_check_host_untouched
-  rig_check_lease
-  rig_check_shell_services_off
-  rig_check_manifest
-  rig_check_cold_install
-  rig_check_enable
-  rig_check_devices
-  rig_check_screenshot
-  rig_check_hidden
-  rig_check_repeat_install
-  rig_check_disable
-  rig_check_remove
-  rig_check_shell_services_off
-  rig_check_host_untouched
-  rig_check_hidden
+  rig_check_all
 
   rig_write_summary_file
   rig_check_summary

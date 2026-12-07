@@ -607,7 +607,11 @@ rig_bridge_has_notification() {
 }
 
 rig_ipc_status_ok() {
-  rig_ipc status | jq -e '.daemon == true and .reachable == true' >/dev/null
+  # Prints the panel's answer as it came, for the check's evidence.
+  local out
+  out=$(rig_ipc status 2>&1)
+  printf '%s\n' "$out"
+  jq -e '.daemon == true and .reachable == true' <<<"$out" >/dev/null 2>&1
 }
 
 # The demo conversation (thread 9001) has a picture message whose preview is
