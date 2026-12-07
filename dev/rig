@@ -9,7 +9,7 @@
 #   dev/rig check                        run the checks against a running rig
 #   dev/rig status                       what is running, and where
 #   dev/rig screenshot [file.png]        capture the nested shell (works hidden)
-#   dev/rig phone [status|battery N|notify T X|sms 555.. X|call 555..|hangup N|shot|pair|refresh]
+#   dev/rig phone [status|battery N|notify T X|sms 555.. X|call 555..|hangup N|shot|pair|refresh|adb-pair]
 #                                        drive the rig's emulator and its KDE Connect link
 #   dev/rig record [--seconds N] [--fps F] [--tail S] [--out DIR] [-- command...]
 #                                        frames of the nested shell as PNGs (and DIR/fps), while the command runs
