@@ -4,6 +4,7 @@ caught before the shell sees it. A handler written twice in one object
 is CI's qmlformat run."""
 
 import glob
+import json
 import os
 import re
 import unittest
@@ -932,12 +933,14 @@ class NoNameTakenByOmarchy(unittest.TestCase):
     component here named as one in an Omarchy module the plugin imports is
     never the one used: Omarchy 4.6.0 added `WheelScroll` to qs.Ui, ours
     was shadowed, `motion` was "non-existent", and the panel left the bar.
-    Read from the Omarchy shell installed here; skipped without one."""
+    Checked against the Omarchy shell installed here and the names recorded
+    in tests/omarchy-types.json, so it runs where no Omarchy is (CI)."""
 
     SHELL = "/usr/share/omarchy/shell"
+    RECORDED = os.path.join(HERE, "omarchy-types.json")
 
     def names(self, text):
-        return {m.group(1) for m in re.finditer(r"^(?:singleton\s+)?(\w+)\s+\d+(?:\.\d+)?\s+\S+\.qml\s*$", text, re.M)}
+        return {m.group(1) for m in re.finditer(r"^(?:singleton\s+)?(\w+)\s+(?:\d+(?:\.\d+)?\s+)?\S+\.qml\s*$", text, re.M)}
 
     def imported(self):
         mods = set()
@@ -946,24 +949,35 @@ class NoNameTakenByOmarchy(unittest.TestCase):
                 mods |= set(re.findall(r"^import\s+qs\.(\w+)\s*$", f.read(), re.M))
         return sorted(mods)
 
-    def test_no_component_here_is_named_as_omarchy_s(self):
-        if not os.path.isdir(self.SHELL):
-            self.skipTest("no Omarchy shell installed here")
-        with open(os.path.join(ROOT, "qmldir")) as f:
-            ours = self.names(f.read())
-        taken = []
-        for mod in self.imported():
-            path = os.path.join(self.SHELL, mod, "qmldir")
-            if not os.path.exists(path):
-                continue
-            with open(path) as f:
-                taken += ["%s (qs.%s)" % (n, mod) for n in sorted(ours & self.names(f.read()))]
-        self.assertEqual(taken, [])
+    def omarchy(self, mod):
+        """Every type name qs.<mod> has: recorded, and installed here."""
+        with open(self.RECORDED) as f:
+            names = set(json.load(f).get(mod, []))
+        folder = os.path.join(self.SHELL, mod)
+        names |= {os.path.basename(p)[:-4] for p in glob.glob(os.path.join(folder, "*.qml"))}
+        if os.path.exists(os.path.join(folder, "qmldir")):
+            with open(os.path.join(folder, "qmldir")) as f:
+                names |= self.names(f.read())
+        return names
 
-    def test_the_check_reads_a_qmldir(self):
+    def taken(self, qmldir):
+        ours = self.names(qmldir)
+        return ["%s (qs.%s)" % (n, mod) for mod in self.imported() for n in sorted(ours & self.omarchy(mod))]
+
+    def test_no_component_here_is_named_as_omarchy_s(self):
+        with open(os.path.join(ROOT, "qmldir")) as f:
+            self.assertEqual(self.taken(f.read()), [])
+
+    def test_every_imported_module_is_recorded(self):
+        with open(self.RECORDED) as f:
+            recorded = json.load(f)
+        self.assertEqual([m for m in self.imported() if not recorded.get(m)], [])
+
+    def test_the_check_finds_the_name_omarchy_4_6_took(self):
         self.assertEqual(self.names("module qs.Ui\nsingleton Style 1.0 Style.qml\nWheelScroll 1.0 WheelScroll.qml\nPanel Panel.qml\n"),
-                         {"Style", "WheelScroll"})
+                         {"Style", "WheelScroll", "Panel"})
         self.assertIn("Ui", self.imported())
+        self.assertEqual(self.taken("WheelScroll 1.0 WheelScroll.qml\nWheelGlide 1.0 WheelGlide.qml\n"), ["WheelScroll (qs.Ui)"])
 
 
 def text_items_not_plain(path):
