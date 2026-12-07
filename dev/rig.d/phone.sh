@@ -172,6 +172,13 @@ rig_guard_bus() {
 
 rig_adb() { "${RIG_IN_NS[@]}" adb "$@"; }
 
+rig_adb_listens_wide() {
+  # A TCP listener on the port in the namespace on every address, as `adb -a`
+  # opens its own and its forwards: not loopback only.
+  "${RIG_IN_NS[@]}" ss -Hltn "sport = :$1" 2>/dev/null |
+    awk '{ print $4 }' | grep -Eq '^(\*|0\.0\.0\.0|\[::\]):'
+}
+
 rig_adb_start() {
   # `-a` so the server listens on the namespace's address too: the phone's
   # payload connections to the daemon (ports 1739-1764) land on that address
@@ -179,11 +186,17 @@ rig_adb_start() {
   "${RIG_IN_NS[@]}" adb -a -P "$RIG_ADB_PORT" nodaemon server >>"$RIG_LOGS/adb.log" 2>&1 &
   RIG_ADB_PID=$!
   rig_state_set adb_pid "$RIG_ADB_PID"
+  # No adb client runs until this server listens: a client that finds no
+  # server starts adb's own on loopback, this one then cannot bind its port,
+  # and nothing answers at the namespace's address.
   local i
   for i in $(seq 1 50); do
-    rig_adb devices >/dev/null 2>&1 && break
+    rig_adb_listens_wide "$RIG_ADB_PORT" && break
+    kill -0 "$RIG_ADB_PID" 2>/dev/null || break
     sleep 0.2
   done
+  rig_adb_listens_wide "$RIG_ADB_PORT" && kill -0 "$RIG_ADB_PID" 2>/dev/null ||
+    rig_die "adb server is not listening on every address of the namespace (see $RIG_LOGS/adb.log)"
   rig_adb devices >/dev/null 2>&1 || rig_die "adb server did not start (see $RIG_LOGS/adb.log)"
   rig_ok "adb server (pid $RIG_ADB_PID, in the namespace)"
 }
@@ -607,7 +620,11 @@ rig_bridge_has_notification() {
 }
 
 rig_ipc_status_ok() {
-  rig_ipc status | jq -e '.daemon == true and .reachable == true' >/dev/null
+  # Prints the panel's answer as it came, for the check's evidence.
+  local out
+  out=$(rig_ipc status 2>&1)
+  printf '%s\n' "$out"
+  jq -e '.daemon == true and .reachable == true' <<<"$out" >/dev/null 2>&1
 }
 
 # The demo conversation (thread 9001) has a picture message whose preview is
@@ -689,6 +706,178 @@ rig_screen_window_open() { hyprctl clients -j | jq -e '[.[] | select(.class == "
 
 rig_screen_window_gone() { ! rig_screen_window_open; }
 
+# ------------------------------------------------------- adb's QR pairing ----
+#
+# The panel's QR pairing (`kdeconnect-bridge screen-pair`) against the
+# emulator, end to end, with the code reaching `adb pair` on stdin (#284). Two
+# things a phone does are played here. The scan: the payload the bridge encodes
+# is read where it goes into qrencode, and handed to Android's own
+# IAdbManager.enablePairingByQrCode, which Settings calls once its camera has
+# read the code. The announcement: the emulator's mDNS stays inside its NAT, so
+# an avahi-browse stand-in names the service at the namespace's address, where
+# `adb forward` carries it into the phone. The rest is real: the bridge, its
+# adb server, adbd's pairing server and the TLS connect after it.
+
+RIG_ADB_SVC_QR_PAIR=9 # IAdbManager.enablePairingByQrCode(name, password)
+RIG_ADB_SVC_PORT=10   # IAdbManager.getAdbWirelessPort()
+RIG_ADB_SVC_STOP=11   # IAdbManager.disablePairing()
+
+rig_phone_wireless_debugging_on() {
+  # As a person turns it on: the setting, then Android's "Allow wireless
+  # debugging on this network?" answered Allow.
+  local deadline=$((SECONDS + 30))
+  rig_adb_shell settings put global adb_wifi_enabled 1 >/dev/null 2>&1
+  while ((SECONDS < deadline)); do
+    [[ $(rig_adb_shell settings get global adb_wifi_enabled 2>/dev/null | tr -d '\r') == 1 ]] && return 0
+    rig_phone_tap_text "Allow" >/dev/null 2>&1
+    sleep 1
+  done
+  return 1
+}
+
+rig_phone_listening_ports() {
+  # The phone's listening TCP ports, decimal, one per line.
+  local hex
+  rig_adb_shell "cat /proc/net/tcp /proc/net/tcp6" 2>/dev/null | tr -d '\r' |
+    awk '$4 == "0A" { sub(/.*:/, "", $2); print $2 }' | sort -u |
+    while read -r hex; do printf '%d\n' "$((16#$hex))"; done | sort -n
+}
+
+rig_ns_tcp_open() {
+  # rig_ns_tcp_open ADDR PORT — 0 when a TCP connect to it from the namespace
+  # succeeds; the connection closes at once, before a byte is sent.
+  "${RIG_IN_NS[@]}" timeout 3 bash -c 'exec 3<>"/dev/tcp/$1/$2"' _ "$1" "$2" 2>/dev/null
+}
+
+rig_adb_qr_pair() {
+  # rig_adb_qr_pair [scanned password] — runs the panel's QR pairing once and
+  # prints what happened. 0 when the bridge paired, connected, and its adb
+  # server holds the phone at the address it connected to. A password given is
+  # what the phone takes instead of the QR's own: the pairing must then fail.
+  local dir="$RIG_SESSION/adb-qr-pair" given=${1:-} id pid payload name password
+  local before pair_port connect_port status=0 i
+  id=$(rig_phone_id) || { echo "no phone device id"; return 1; }
+  rm -rf "$dir"
+  mkdir -p "$dir/bin"
+  cat >"$dir/bin/qrencode" <<EOF
+#!/bin/bash
+# What the phone's camera reads: the payload, kept, then the real qrencode.
+cat >'$dir/payload'
+exec '$(command -v qrencode)' "\$@" <'$dir/payload'
+EOF
+  cat >"$dir/bin/avahi-browse" <<EOF
+#!/bin/bash
+# What the phone announces over mDNS: the last argument is the service type.
+for type; do :; done
+cat "$dir/mdns\$type" 2>/dev/null || true
+EOF
+  chmod +x "$dir/bin/qrencode" "$dir/bin/avahi-browse"
+
+  rig_phone_wireless_debugging_on || { echo "Wireless debugging did not turn on on the phone"; return 1; }
+  before=$(rig_phone_listening_ports)
+  "${RIG_IN_NS[@]}" env "PATH=$dir/bin:$PATH" "$RIG_PLUGIN_SRC_ABS/bin/kdeconnect-bridge" \
+    screen-pair "$id" >"$dir/events" 2>"$dir/stderr" &
+  pid=$!
+
+  for i in $(seq 1 100); do
+    [[ -s $dir/payload ]] && grep -q '"ev": "qr"' "$dir/events" 2>/dev/null && break
+    sleep 0.2
+  done
+  payload=$(cat "$dir/payload" 2>/dev/null)
+  name=$(sed -n 's/^WIFI:T:ADB;S:\([^;]*\);P:[^;]*;;$/\1/p' <<<"$payload")
+  password=$(sed -n 's/^WIFI:T:ADB;S:[^;]*;P:\([^;]*\);;$/\1/p' <<<"$payload")
+  if [[ -z $name || -z $password ]]; then
+    echo "the bridge showed no QR code with a name and a password"
+    status=1
+  elif [[ $(jq -r 'select(.ev == "qr") | .ascii' "$dir/events") != "$(printf '%s' "$payload" | qrencode -t ASCII -m 0)" ]]; then
+    echo "the QR code shown is not the payload the bridge encoded"
+    status=1
+  else
+    echo "QR code shown for service $name"
+    rig_adb_shell service call adb "$RIG_ADB_SVC_QR_PAIR" s16 "$name" s16 "${given:-$password}" >/dev/null
+    for i in $(seq 1 50); do
+      pair_port=$(comm -13 <(printf '%s\n' "$before") <(rig_phone_listening_ports) | head -n1)
+      [[ -n $pair_port ]] && break
+      sleep 0.2
+    done
+    connect_port=$(rig_adb_shell service call adb "$RIG_ADB_SVC_PORT" |
+      sed -n 's/.*Parcel([[:space:]]*[0-9a-f]\{8\} \([0-9a-f]\{8\}\).*/\1/p')
+    connect_port=$((16#${connect_port:-0}))
+    if [[ -z $pair_port ]] || ((connect_port == 0)); then
+      echo "the phone opened no pairing port (pairing ${pair_port:-none}, connect $connect_port)"
+      status=1
+    else
+      echo "phone pairing port $pair_port, connect port $connect_port"
+      rig_adb -s "emulator-$RIG_EMU_PORT" forward "tcp:$pair_port" "tcp:$pair_port" >/dev/null
+      rig_adb -s "emulator-$RIG_EMU_PORT" forward "tcp:$connect_port" "tcp:$connect_port" >/dev/null
+    fi
+    # Both ports answer at the address announced, so a refusal below is the
+    # phone's answer to the code and not a route that leads nowhere.
+    if ((!status)) && ! rig_ns_tcp_open "$RIG_NS_ADDR" "$pair_port"; then
+      echo "nothing answers at $RIG_NS_ADDR:$pair_port, the pairing port announced"
+      status=1
+    elif ((!status)) && ! rig_ns_tcp_open "$RIG_NS_ADDR" "$connect_port"; then
+      echo "nothing answers at $RIG_NS_ADDR:$connect_port, the connect port announced"
+      status=1
+    elif ((!status)); then
+      printf '=;dummy0;IPv4;%s;_adb-tls-pairing._tcp;local;rig-phone.local;%s;%s;\n' \
+        "$name" "$RIG_NS_ADDR" "$pair_port" >"$dir/mdns_adb-tls-pairing._tcp"
+      printf '=;dummy0;IPv4;adb-rig;_adb-tls-connect._tcp;local;rig-phone.local;%s;%s;\n' \
+        "$RIG_NS_ADDR" "$connect_port" >"$dir/mdns_adb-tls-connect._tcp"
+    fi
+  fi
+
+  for i in $(seq 1 300); do
+    kill -0 "$pid" 2>/dev/null || break
+    ((status)) && break
+    sleep 0.2
+  done
+  kill "$pid" 2>/dev/null
+  local bridge_status=0
+  wait "$pid" || bridge_status=$?
+  echo "bridge exit $bridge_status, events:"
+  jq -c 'del(.ascii)' "$dir/events"
+  sed 's/^/stderr: /' "$dir/stderr"
+
+  if ((!status)); then
+    if [[ -n $given ]]; then
+      # Refused by adb pair: the bridge found the phone, then the pairing failed.
+      jq -e 'select(.ev == "paired")' "$dir/events" >/dev/null && status=1
+      jq -sre '[.[].ev] | index("found") as $f | $f != null and (.[$f + 1:] == ["error"])' \
+        "$dir/events" >/dev/null || {
+        echo "the bridge did not find the phone and then fail to pair"
+        status=1
+      }
+      ((bridge_status == 2)) || status=1
+    else
+      ((bridge_status)) && status=1
+      jq -e 'select(.ev == "paired")' "$dir/events" >/dev/null || status=1
+      jq -e 'select(.ev == "connected")' "$dir/events" >/dev/null || status=1
+      local held
+      held=$("${RIG_IN_NS[@]}" env "ADB_SERVER_SOCKET=localfilesystem:$RIG_RUNTIME_DIR/sceny.devices/adb.sock" adb devices)
+      printf '%s\n' "$held"
+      grep -q "^$RIG_NS_ADDR:$connect_port[[:space:]]device" <<<"$held" || {
+        echo "the plugin's adb server does not hold the phone at $RIG_NS_ADDR:$connect_port"
+        status=1
+      }
+    fi
+  fi
+
+  # The phone and the plugin's adb server as they were.
+  rig_adb_shell service call adb "$RIG_ADB_SVC_STOP" >/dev/null 2>&1
+  if [[ -n ${pair_port:-} ]]; then
+    rig_adb -s "emulator-$RIG_EMU_PORT" forward --remove "tcp:$pair_port" >/dev/null 2>&1
+  fi
+  if ((${connect_port:-0})); then
+    "${RIG_IN_NS[@]}" env "ADB_SERVER_SOCKET=localfilesystem:$RIG_RUNTIME_DIR/sceny.devices/adb.sock" \
+      adb disconnect "$RIG_NS_ADDR:$connect_port" >/dev/null 2>&1
+    rig_adb -s "emulator-$RIG_EMU_PORT" forward --remove "tcp:$connect_port" >/dev/null 2>&1
+  fi
+  rig_adb_shell settings put global adb_wifi_enabled 0 >/dev/null 2>&1
+  rm -rf "$dir"
+  return "$status"
+}
+
 rig_phone_battery_set() { rig_adb_shell dumpsys battery set level "$1" >/dev/null; }
 
 rig_phone_notify() { rig_adb_shell "cmd notification post -t '$1' rig-$RANDOM '$2'" >/dev/null; }
@@ -764,6 +953,10 @@ cmd_phone() {
   refresh)
     kdeconnect-cli --refresh
     ;;
-  *) rig_die "phone: unknown subcommand $sub (status, battery, notify, sms, call, hangup, shot, pair, accept, refresh)" ;;
+  adb-pair)
+    # The panel's adb QR pairing, once, against the emulator (#284).
+    rig_adb_qr_pair "$@"
+    ;;
+  *) rig_die "phone: unknown subcommand $sub (status, battery, notify, sms, call, hangup, shot, pair, accept, refresh, adb-pair)" ;;
   esac
 }

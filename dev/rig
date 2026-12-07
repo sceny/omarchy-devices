@@ -9,7 +9,7 @@
 #   dev/rig check                        run the checks against a running rig
 #   dev/rig status                       what is running, and where
 #   dev/rig screenshot [file.png]        capture the nested shell (works hidden)
-#   dev/rig phone [status|battery N|notify T X|sms 555.. X|call 555..|hangup N|shot|pair|refresh]
+#   dev/rig phone [status|battery N|notify T X|sms 555.. X|call 555..|hangup N|shot|pair|refresh|adb-pair]
 #                                        drive the rig's emulator and its KDE Connect link
 #   dev/rig record [--seconds N] [--fps F] [--tail S] [--out DIR] [-- command...]
 #                                        frames of the nested shell as PNGs (and DIR/fps), while the command runs
@@ -480,22 +480,7 @@ cmd_check() {
   rig_guard_stubs
   rig_guard_hidden
 
-  rig_plugin_installed && omarchy plugin remove "$RIG_PLUGIN_ID" --yes >/dev/null 2>&1
-  rig_check_host_untouched
-  rig_check_lease
-  rig_check_shell_services_off
-  rig_check_manifest
-  rig_check_cold_install
-  rig_check_enable
-  rig_check_devices
-  rig_check_screenshot
-  rig_check_hidden
-  rig_check_repeat_install
-  rig_check_disable
-  rig_check_remove
-  rig_check_shell_services_off
-  rig_check_host_untouched
-  rig_check_hidden
+  rig_check_all
 
   rig_write_summary_file
   rig_check_summary

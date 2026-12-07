@@ -1,0 +1,108 @@
+"""dev/counting-review-check: a review that counts on a pull request into develop.
+
+    python3 -m unittest tests/test_counting_review.py
+
+Each fixture in tests/fixtures/counting-review/ is one pull request as the API
+reads it. The check passes only on the one that has a counting review, and names
+the reason on every other.
+"""
+import importlib.machinery
+import importlib.util
+import os
+import subprocess
+import sys
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.join(HERE, "..")
+SCRIPT = os.path.join(ROOT, "dev", "counting-review-check")
+FIXTURES = os.path.join(HERE, "fixtures", "counting-review")
+
+loader = importlib.machinery.SourceFileLoader("counting_review_check", SCRIPT)
+spec = importlib.util.spec_from_loader("counting_review_check", loader)
+module = importlib.util.module_from_spec(spec)
+loader.exec_module(module)
+
+CASES = {
+    "no-review": (1, "there is no review"),
+    "older-head": (1, "not the head"),
+    "review-before-head": (1, "submitted before the head's last commit"),
+    "same-session": (1, "from the pull request's own session"),
+    "no-session-line": (1, "has no session line as its first line"),
+    "body-no-session": (1, "the pull request has no session line"),
+    "dismissed": (1, "is DISMISSED, which does not count"),
+    "counting": (0, "counts on head"),
+}
+
+
+def run_fixture(name):
+    return subprocess.run(
+        [sys.executable, SCRIPT, "--fixture", os.path.join(FIXTURES, name + ".json")],
+        capture_output=True, text=True, timeout=30)
+
+
+class Fixtures(unittest.TestCase):
+    def test_every_fixture_has_its_verdict(self):
+        on_disk = sorted(f[:-5] for f in os.listdir(FIXTURES) if f.endswith(".json"))
+        self.assertEqual(on_disk, sorted(CASES))
+
+    def test_each_case(self):
+        for name, (code, reason) in sorted(CASES.items()):
+            with self.subTest(case=name):
+                result = run_fixture(name)
+                self.assertEqual(result.returncode, code, result.stdout + result.stderr)
+                self.assertIn(reason, result.stdout)
+
+
+class SessionLine(unittest.TestCase):
+    def test_first_line_only(self):
+        self.assertEqual(module.session_of("<!-- session:panel-qa -->\n\nText"), "panel-qa")
+        self.assertIsNone(module.session_of("Text\n<!-- session:panel-qa -->"))
+        self.assertIsNone(module.session_of("<!-- session: panel-qa -->"))
+        self.assertIsNone(module.session_of(""))
+        self.assertIsNone(module.session_of(None))
+
+    def test_crlf_first_line(self):
+        self.assertEqual(module.session_of("<!-- session:plugin-devops -->\r\nText"), "plugin-devops")
+
+
+def read(*parts):
+    with open(os.path.join(ROOT, *parts), encoding="utf-8") as handle:
+        return handle.read()
+
+
+class Workflow(unittest.TestCase):
+    def test_pull_request_runs_on_the_types_the_rule_names(self):
+        workflow = read(".github", "workflows", "counting-review.yml")
+        self.assertIn("  pull_request:\n    branches: [develop]\n"
+                      "    types: [opened, edited, synchronize, reopened]\n", workflow)
+
+    def test_develop_has_no_merge_queue_so_no_merge_group_trigger(self):
+        self.assertNotIn("merge_group", read(".github", "workflows", "counting-review.yml"))
+
+    def test_the_check_comes_from_the_base_not_the_pull_request(self):
+        workflow = read(".github", "workflows", "counting-review.yml")
+        self.assertIn("ref: ${{ github.event.pull_request.base.sha }}", workflow)
+        self.assertIn("run: python3 dev/counting-review-check", workflow)
+
+    def test_the_job_is_named_as_the_required_context_on_develop(self):
+        self.assertIn("\njobs:\n  counting-review:\n",
+                      read(".github", "workflows", "counting-review.yml"))
+
+
+class QueueBranch(unittest.TestCase):
+    def test_pull_request_number_from_the_group_ref(self):
+        event = {"merge_group": {
+            "head_ref": "refs/heads/gh-readonly-queue/develop/pr-160-" + "a" * 40}}
+        self.assertEqual(module.event_pull_request(event), 160)
+
+    def test_pull_request_event(self):
+        self.assertEqual(module.event_pull_request({"pull_request": {"number": 7}}), 7)
+
+    def test_no_pull_request_named(self):
+        self.assertIsNone(module.event_pull_request({"merge_group": {
+            "head_ref": "refs/heads/gh-readonly-queue/develop/other"}}))
+
+
+if __name__ == "__main__":
+    unittest.main()

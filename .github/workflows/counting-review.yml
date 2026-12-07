@@ -1,0 +1,39 @@
+name: counting-review
+
+# A pull request goes into develop only on a review that counts (AGENTS.md,
+# Workflow), checked by a script (dev/counting-review-check): posted on the head
+# that merges, submitted after that head's last commit, by a session other than
+# the pull request's. It is a required status check on develop, so a merge that
+# skips it (gh pr merge) needs a green run on the head. A review posted after a
+# run starts its own run (pull_request_review). The script comes from the base
+# commit: a pull request cannot change the check that judges it.
+
+on:
+  pull_request:
+    branches: [develop]
+    types: [opened, edited, synchronize, reopened]
+  pull_request_review:
+    types: [submitted, edited, dismissed]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: counting-review-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  counting-review:
+    if: github.event_name != 'pull_request_review' || github.event.pull_request.base.ref == 'develop'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          persist-credentials: false
+      - name: A review that counts on the head
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 dev/counting-review-check
