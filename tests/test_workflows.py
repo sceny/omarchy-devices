@@ -43,6 +43,9 @@ WRITE_ALLOWED = {
     ("review-on-head.yml", "review-on-head"): {
         "actions": "re-runs this check's own failed runs on the head once a run finds a review on it, so the red push run does not block a reviewed head",
     },
+    ("counting-review.yml", "counting-review"): {
+        "actions": "re-runs this check's own failed runs on the head once a review counts, so the red run from before the review does not block the merge",
+    },
 }
 
 # An expression in a run line is shell the author of its value writes, unless

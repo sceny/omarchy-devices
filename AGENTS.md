@@ -778,7 +778,9 @@ one only with the owner.
   reviews never count. The `counting-review` check enforces this
   (`dev/counting-review-check`, run by `.github/workflows/counting-review.yml`),
   and it is required on `develop`, so `gh pr merge` is refused without a green
-  run on the head. To read the rule by hand:
+  run on the head. A run whose review counts re-runs the head's red runs of
+  the check, so the run from before the review never holds the merge (a
+  fork's pull request: re-run it by hand). To read the rule by hand:
 
   ```sh
   gh api repos/sceny/omarchy-devices/pulls/<n>/reviews --jq '.[]|[.submitted_at,.commit_id,(.body|split("\n")[0])]'

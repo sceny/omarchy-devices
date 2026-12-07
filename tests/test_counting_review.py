@@ -89,6 +89,20 @@ class Workflow(unittest.TestCase):
         self.assertIn("\njobs:\n  counting-review:\n",
                       read(".github", "workflows", "counting-review.yml"))
 
+    def test_a_run_whose_review_counts_re_runs_the_failed_runs_on_the_head(self):
+        workflow = read(".github", "workflows", "counting-review.yml")
+        self.assertIn("actions/workflows/counting-review.yml/runs?head_sha=$HEAD", workflow)
+        self.assertIn('gh api -X POST "repos/$REPO/actions/runs/$id/rerun"', workflow)
+        self.assertLess(workflow.index("run: python3 dev/counting-review-check"),
+                        workflow.index("- name: Re-run this check's failed runs on the head"))
+
+    def test_only_the_job_may_re_run_and_no_run_cancels_another(self):
+        workflow = read(".github", "workflows", "counting-review.yml")
+        self.assertIn("\npermissions:\n  contents: read\n  pull-requests: read\n\njobs:", workflow)
+        self.assertEqual(workflow.count("actions: write"), 1)
+        self.assertNotIn("\nconcurrency:", workflow)
+        self.assertNotIn("cancel-in-progress", workflow)
+
 
 class QueueBranch(unittest.TestCase):
     def test_pull_request_number_from_the_group_ref(self):
