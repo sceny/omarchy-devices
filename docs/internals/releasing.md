@@ -161,7 +161,7 @@ update rule on `develop`.
 ```bash
 RELEASE_HOLD_BASE=develop dev/release-hold install   # once: the lock, disabled
 dev/release-hold set                                  # hold: enforce the lock
-dev/release-hold fix <pr> <sha>                       # merge one pull request through the hold
+dev/release-hold fix <pr> <sha> [--merge]            # merge one pull request through the hold
 dev/release-hold lift                                 # release hold off: disable the lock
 dev/release-hold status                               # lock, and the develop merge queue
 ```
@@ -180,11 +180,14 @@ dev/release-hold status                               # lock, and the develop me
     request that does not merge leaves the lock enforced.
   - Without one, it squash-merges the pull request with `--match-head-commit <sha>`.
     `develop` has no merge queue, so this is the path it takes. A refused merge
-    leaves the lock enforced.
+    leaves the lock enforced. `--merge` makes a merge commit instead of a squash,
+    so `main` stays a parent of `develop`; with a merge queue it is refused, since
+    the queue sets the method.
 - `lift` after the release has landed and `develop` is level with `main`, or
   when the release is called off.
 - An urgent `fix-X.Y.Z` (from `main`) does not use the hold: its chain never sets the lock, and its pull request into `main` is not held.
 - An urgent fix's back-merge is the release run's own: `dev/develop-sync` merges `main` into `develop` and pushes it with the deploy key, which passes the lock, hold set or not.
+- A conflicting back-merge (`dev/develop-sync` fails on it and prints nothing) is made by hand as a merge commit on a pull request from `merge-main-X.Y.Z-into-develop`. While a hold is set, that pull request passes with `dev/release-hold fix <pr> <sha> --merge`: it is a candidate change, so the candidate's checks run again on its new head. It does not wait for `lift`, since the release pull request into `main` would still conflict with the urgent fix until `develop` carries it. Without a hold it is an ordinary pull request, merged with a merge commit.
 - Tested in `tests/test_release_hold.py` (`gh` replaced by a file-backed fake
   that refuses an enqueue while the lock is enforced; both merge paths and a
   head other than `<sha>` are covered).
