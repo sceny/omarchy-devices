@@ -6,6 +6,12 @@ Each version, newest first, grouped by what it touches. `omarchy plugin
 update sceny.devices` brings the latest; each is a tag (`vX.Y.Z`) and a
 GitHub release with these notes.
 
+## 0.8.6 — 2026-12-07
+
+### Fixes
+
+- The panel loads again on Omarchy 4.6.0, whose own WheelScroll took the place of the plugin's (#648).
+
 ## 0.8.5 — 2026-10-14
 
 ### Fixes
