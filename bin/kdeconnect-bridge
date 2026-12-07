@@ -7334,8 +7334,10 @@ def open_contacts_app(app=None, launch=None, find="", copy=None):
 
 
 def copy_private(text, run=None):
-    """Text on the clipboard over wl-copy's stdin, never its command line."""
-    (run or subprocess.run)(["wl-copy", "--type", "text/plain;charset=utf-8"], input=text.encode(),
+    """Text on the clipboard over wl-copy's stdin, never its command line,
+    marked sensitive so a clipboard history does not keep it: the plugin put
+    it there, not the user's own copy."""
+    (run or subprocess.run)(["wl-copy", "--sensitive", "--type", "text/plain;charset=utf-8"], input=text.encode(),
                             timeout=15, check=True)
 
 

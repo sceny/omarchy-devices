@@ -2778,7 +2778,7 @@ Panel {
   function copyCode(n) {
     var code = noteCode(n)
     if (code === "") return
-    Clipboard.copyText(code, function() { if (phone) phone.report("Code copied", false) })
+    Clipboard.copySecret(code, function() { if (phone) phone.report("Code copied", false) })
   }
   // A hidden text notification's code is in the conversations: they are read
   // once one shows, as opening Messages would.
