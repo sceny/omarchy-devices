@@ -179,7 +179,10 @@ dev/sandbox verify-clean                           # nothing left behind
   both. A container a reboot left listed as running (podman misses the reboot
   when the store's tmpdir outlived it) goes the same way, and holds no rig
   slot meanwhile: one that started before this boot with no conmon carrying
-  its id.
+  its id. So does a container a run left in `removing` (killed while its own
+  `podman rm` ran: the storage is gone, the record stays). A `podman rm` that
+  fails, or a container podman cannot inspect, is named in a warning; the run
+  directories are then kept, never removed blind.
 - **Read the results as data.** `summary.json`, `results.tsv`, `logs/` and
   `screenshots/` in the output directory; judge the screenshots as in
   [Screenshots](screenshots.md). Do not run anything from that directory.
