@@ -8,9 +8,11 @@ of the selftest the same way."""
 import hashlib
 import os
 import shutil
+import signal
 import subprocess
 import tempfile
 import textwrap
+import time
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -453,15 +455,32 @@ class ShellOutlivesTheCommandThatStartedIt(Bash, unittest.TestCase):
                 sleep 30
                 """))
         env = dict(self.env, PATH=stubs + os.pathsep + self.env["PATH"])
-        out = subprocess.run(["timeout", "--signal=KILL", "5", "bash", script],
-                             capture_output=True, text=True, timeout=60, env=env)
+        # The test kills the group itself: what `timeout` signals differs between coreutils.
+        proc = subprocess.Popen(["bash", script], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                text=True, env=env, start_new_session=True)
+        self.addCleanup(lambda: proc.poll() is None and os.killpg(proc.pid, signal.SIGKILL))
+        self.assertEqual(proc.stdout.readline().strip(), "started", proc.stderr.read() if proc.poll() else "")
+        deadline = time.monotonic() + 10
+        while not (os.path.exists(pidfile) and os.path.getsize(pidfile)) and time.monotonic() < deadline:
+            time.sleep(0.05)
         with open(pidfile) as f:
             pid = int(f.read())
         self.addCleanup(lambda: subprocess.run(["kill", "-KILL", str(pid)], capture_output=True))
-        # timeout's KILL reaches its own group, itself included.
-        self.assertEqual(out.returncode, -9, out.stderr)
-        self.assertIn("started", out.stdout)
-        os.kill(pid, 0)
+        os.killpg(proc.pid, signal.SIGKILL)
+        proc.wait(timeout=10)
+        self.assertEqual(proc.returncode, -signal.SIGKILL)
+        time.sleep(0.5)
+        self.assertTrue(alive(pid), f"the shell {pid} ended with the group that started it")
+
+
+
+def alive(pid):
+    """True while pid runs; a zombie waiting for its reaper counts as ended."""
+    try:
+        with open(f"/proc/{pid}/stat") as f:
+            return f.read().rsplit(")", 1)[1].split()[0] != "Z"
+    except FileNotFoundError:
+        return False
 
 
 if __name__ == "__main__":
