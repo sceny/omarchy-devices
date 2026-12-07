@@ -435,5 +435,34 @@ class EventualChecksKeepTheirEvidence(Bash, unittest.TestCase):
         self.assertNotIn("qml: the shell line", out.stdout)
 
 
+class ShellOutlivesTheCommandThatStartedIt(Bash, unittest.TestCase):
+    """`rig check` starts the shell again; a timeout that ends the check leaves it running."""
+
+    def test_a_timeout_that_kills_the_starting_group_leaves_the_shell(self):
+        stubs = os.path.join(self.tmp, "stubs")
+        pidfile = os.path.join(self.tmp, "shell.pid")
+        self.tool(stubs, "quickshell", f"#!/bin/bash\necho $$ >{pidfile}\nexec sleep 60\n")
+        self.tool(stubs, "omarchy-shell", "#!/bin/bash\necho ok\n")
+        script = os.path.join(self.tmp, "t.sh")
+        with open(script, "w") as f:
+            f.write(SOURCE + self.session() + textwrap.dedent("""\
+                OMARCHY_PATH=/usr/share/omarchy
+                rig_guard_nested_shell() { :; }
+                rig_start_shell >/dev/null 2>&1 || exit 3
+                echo started
+                sleep 30
+                """))
+        env = dict(self.env, PATH=stubs + os.pathsep + self.env["PATH"])
+        out = subprocess.run(["timeout", "--signal=KILL", "5", "bash", script],
+                             capture_output=True, text=True, timeout=60, env=env)
+        with open(pidfile) as f:
+            pid = int(f.read())
+        self.addCleanup(lambda: subprocess.run(["kill", "-KILL", str(pid)], capture_output=True))
+        # timeout's KILL reaches its own group, itself included.
+        self.assertEqual(out.returncode, -9, out.stderr)
+        self.assertIn("started", out.stdout)
+        os.kill(pid, 0)
+
+
 if __name__ == "__main__":
     unittest.main()
