@@ -11,9 +11,12 @@ name: public-text
 # A merge_group run reads the pull request's text when the merge is asked for: a
 # review posted seconds before the merge starts its own run too late for the gate,
 # and the gate would pass on the run before it.
-# A comment run belongs to the default branch's commit, never to the pull request's
-# head, so it has a group of its own: it never cancels the head's check. The push
-# read stops at its time limit, inside the job's timeout, and says it ran out of time.
+# A run on the pull request's head (its push, an edit, a review, a review comment)
+# has a group of its own and is never cancelled: the required check counts every
+# run on the head, and a cancelled one stays red beside the run that passed. A
+# comment or an issue run belongs to the default branch's commit, so a newer one on
+# the same number cancels the older. The push read stops at its time limit, inside
+# the job's timeout, and says it ran out of time.
 # An issue is public text too: its title, body and comments are read on the same
 # rules when it is opened or edited and when a comment on it is written. An issues
 # run, like an issue_comment run, takes effect only from the default branch.
@@ -39,7 +42,7 @@ permissions:
   issues: read
 
 concurrency:
-  group: public-text-${{ github.event_name == 'issue_comment' && 'comment-' || '' }}${{ github.event.pull_request.number || github.event.issue.number || github.run_id }}
+  group: public-text-${{ github.event.issue.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name != 'push' }}
 
 jobs:

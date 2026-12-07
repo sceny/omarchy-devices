@@ -1060,10 +1060,6 @@ class Workflow(unittest.TestCase):
         self.assertEqual(problems("Check output:\n\n~~~\n%s\n~~~\n" % output), [])
         self.assertIn((ENV, "rig"), problems("Check output:\n\n    " + output))
 
-    def test_a_comment_run_never_shares_the_head_s_group(self):
-        group = re.search(r"(?m)^  group: (.*)$", self.text).group(1)
-        self.assertIn("github.event_name == 'issue_comment' && 'comment-'", group)
-
     def test_the_read_s_time_limit_ends_inside_the_job_s_timeout(self):
         for name in ("public-text.yml", "develop-notice.yml"):
             with open(os.path.join(ROOT, ".github", "workflows", name)) as handle:
