@@ -106,7 +106,7 @@ clipboard settings in KDE Connect's config (*Rules*).
 | `manifest.json` | id, entry points, settings and their defaults |
 | `dev/marketplace-check.mjs` | the marketplace's validation and security baseline on one commit (CI job `marketplace-check`) |
 | `dev/public-text-check`, `dev/public-text-rules.json` | the rules for the public text of a pull request or an issue and for the standing texts, as patterns in data (CI workflow `public-text`, `tests/test_public_text.py`) |
-| `dev/release-hold` | the lock on `develop` for a release candidate: `install`, `set`, `fix <pr> <sha>`, `lift`, `status` (`tests/test_release_hold.py`) |
+| `dev/release-hold` | the lock on `develop` for a release candidate: `install`, `set`, `fix <pr> <sha> [--merge]`, `lift`, `status` (`tests/test_release_hold.py`) |
 
 ## Rules
 
@@ -917,6 +917,7 @@ run in order; the detail, the checklist and the record templates are in
   `develop` is level with `main`, or when the release is called off.
 - **An urgent fix does not use the hold** (`fix-X.Y.Z` from `main`): its chain never sets the lock, and its pull request into `main` is not held.
 - An urgent fix's back-merge is the release run's own: `dev/develop-sync` merges `main` into `develop` and pushes it with the deploy key, which passes the lock, hold set or not.
+- A conflicting back-merge while a hold is set: a merge commit on `merge-main-X.Y.Z-into-develop`, passed with `dev/release-hold fix <pr> <sha> --merge` (*The release hold*, `docs/internals/releasing.md`).
 
 0. **Check the freeze** with `dev/release-prepare --check-freeze` (*Workflow*).
    A marketplace issue still open means `main` is frozen: say so and release
