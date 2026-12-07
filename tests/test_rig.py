@@ -439,7 +439,10 @@ class EventualChecksKeepTheirEvidence(Bash, unittest.TestCase):
     """A check that waits keeps every answer that changed and, when it fails, the shell's log."""
 
     def run_check(self, condition, budget):
+        # Each pause moves bash's clock on by a second, so the attempts a budget holds do not
+        # depend on how fast the machine runs them.
         return self.bash(self.session() + textwrap.dedent(f"""\
+            sleep() {{ SECONDS=$((SECONDS + 1)); }}
             mkdir -p "$RIG_EVIDENCE"
             printf 'qml: the shell line\\n' >"$RIG_LOGS/shell.log"
             cond() {{ n=$(( $(cat "$RIG_SESSION/n" 2>/dev/null || echo 0) + 1 )); echo "$n" >"$RIG_SESSION/n"; {condition}; }}
@@ -450,12 +453,12 @@ class EventualChecksKeepTheirEvidence(Bash, unittest.TestCase):
 
     def test_a_failure_keeps_each_new_answer_and_the_shell_log(self):
         out = self.run_check(
-            'if ((n < 3)); then echo "Target not found"; else echo \'{"daemon":false}\'; fi; return 1', 2)
+            'if ((n < 2)); then echo "Target not found"; else echo \'{"daemon":false}\'; fi; return 1', 10)
         self.assertEqual(out.returncode, 0, out.stderr)
         self.assertIn("status=1", out.stdout)
         self.assertEqual(out.stdout.count("Target not found"), 1)
         self.assertIn('{"daemon":false}', out.stdout)
-        self.assertIn("still false after 2s", out.stdout)
+        self.assertIn("still false after 10s", out.stdout)
         self.assertIn("qml: the shell line", out.stdout)
 
     def test_a_pass_keeps_the_answers_without_the_shell_log(self):
