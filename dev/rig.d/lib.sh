@@ -609,3 +609,31 @@ rig_plugin_json() {
   omarchy plugin list --json 2>/dev/null |
     jq -c --arg id "$RIG_PLUGIN_ID" '.[] | select(.id == $id)' 2>/dev/null
 }
+
+# The shell answers its own `ping` before it has loaded the plugins, so a
+# started shell is not yet a panel: the plugin's target is registered only
+# once its Panel is made, and a call before that says "Target not found".
+RIG_PLUGIN_IPC_TIMEOUT=${RIG_PLUGIN_IPC_TIMEOUT:-60}
+
+rig_plugin_ipc_listed() {
+  timeout 8 qs ipc -n -p "$RIG_OMARCHY_PATH/shell" show 2>/dev/null |
+    awk -v t="$RIG_PLUGIN_ID" '$1 == "target" && $2 == t && NF == 2 { found = 1 } END { exit !found }'
+}
+
+rig_plugin_enabled() {
+  rig_plugin_json | jq -e '.enabled == true' >/dev/null 2>&1
+}
+
+rig_plugin_ipc_wait() {
+  # Returns once the running shell lists the plugin's IPC target; dies after
+  # RIG_PLUGIN_IPC_TIMEOUT seconds. A plugin not installed or not enabled has
+  # no target to wait for.
+  rig_plugin_installed && rig_plugin_enabled || return 0
+  local deadline=$((SECONDS + RIG_PLUGIN_IPC_TIMEOUT))
+  until rig_plugin_ipc_listed; do
+    ((SECONDS < deadline)) ||
+      rig_die "the shell answers but has not registered the IPC target $RIG_PLUGIN_ID after ${RIG_PLUGIN_IPC_TIMEOUT}s; read dev/rig logs shell"
+    sleep 0.5
+  done
+  rig_ok "the plugin's IPC target $RIG_PLUGIN_ID is registered"
+}
