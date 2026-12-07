@@ -31,6 +31,8 @@ Item {
   // frame, so it stays there when its row moves meanwhile (a row above
   // growing a line); back to 0 when let go.
   property bool followsPointer: false
+  // Its window is up: a closed panel's items keep `visible`.
+  readonly property bool onScreen: !!Window.window && Window.window.visible
   property real followX: 0
   property real followY: 0
   function refollow() {
@@ -39,7 +41,7 @@ Item {
     followX = (mouse.pointer.x - mouse.pressAt.x) - (baseX - mouse.origin.x)
     followY = (mouse.pointer.y - mouse.pressAt.y) - (baseY - mouse.origin.y)
   }
-  FrameAnimation { running: tile.followsPointer && mouse.dragging; onTriggered: tile.refollow() }
+  FrameAnimation { running: tile.onScreen && tile.followsPointer && mouse.dragging; onTriggered: tile.refollow() }
   onDraggingChanged: if (!dragging) { followX = 0; followY = 0 }
   property Item glide: null
   property real motion: 1

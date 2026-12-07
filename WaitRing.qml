@@ -17,6 +17,8 @@ Item {
 
   implicitWidth: size
   implicitHeight: size
+  // Its window is up: a closed panel's items keep `visible`.
+  readonly property bool onScreen: !!Window.window && Window.window.visible
   opacity: running ? 1 : 0
   visible: opacity > 0
 
@@ -48,7 +50,7 @@ Item {
     }
 
     RotationAnimator on rotation {
-      running: ring.visible
+      running: ring.onScreen && ring.visible
       from: 0
       to: 360
       duration: Model.MOTION.inMs * 4 * ring.motion

@@ -16,6 +16,8 @@ Item {
   property real size: 32
   // Stretches the beat, like every other motion (the panel's slowMotion).
   property real motion: 1
+  // Its window is up: a closed panel's items keep `visible`.
+  readonly property bool onScreen: !!Window.window && Window.window.visible
 
   readonly property real waveMs: Model.RING_BEAT.waveMs * motion
   readonly property real fadeMs: Model.RING_BEAT.fadeMs * motion
@@ -79,7 +81,7 @@ Item {
   // handset rocks left, right, half back, upright. 3 waves + a fade long.
   SequentialAnimation {
     id: beat
-    running: root.ringing && root.visible
+    running: root.onScreen && root.ringing && root.visible
     loops: Animation.Infinite
     onRunningChanged: if (!running) root.settle()
 

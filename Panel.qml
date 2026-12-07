@@ -243,6 +243,9 @@ Panel {
   // Stretches every transition; 1 normally. The `slowMotion` IPC sets it, so
   // a transition can be caught mid-way in a screenshot.
   property real motion: 1
+  // The panel's window is up (open, or fading out): what loops runs only
+  // then, since a closed panel's items keep `visible`.
+  readonly property bool onScreen: panel.visible
 
   function applyShownPage() {
     showSettings = settingsOpen
@@ -4499,7 +4502,7 @@ Panel {
           color: Qt.darker(root.foreground, 1.55)
           font.family: root.fontFamily
           font.pixelSize: Style.font.icon
-          RotationAnimator on rotation { from: 0; to: 360; duration: Model.MOTION.inMs * 4 * root.motion; loops: Animation.Infinite; running: !!root.screenOpening }
+          RotationAnimator on rotation { from: 0; to: 360; duration: Model.MOTION.inMs * 4 * root.motion; loops: Animation.Infinite; running: root.onScreen && !!root.screenOpening }
         }
       }
       // Tips: a section of its own at the foot of the waiting card, one tip
