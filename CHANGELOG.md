@@ -6,27 +6,7 @@ Each version, newest first, grouped by what it touches. `omarchy plugin
 update sceny.devices` brings the latest; each is a tag (`vX.Y.Z`) and a
 GitHub release with these notes.
 
-## Unreleased
-
-### Screen and apps
-
-- **Wireless debugging back on from here after a restart**: when Android turns it off, *Turn it on from here* (and the problem's *Fix*) turns it on over a USB cable, or over the network when the phone still answers adb's port 5555 and trusts this computer; adb's own key check decides, and nothing is paired. On a network the phone never allowed it on, it says to allow it there; with nothing reaching the phone, to plug it in ([#590](https://github.com/sceny/omarchy-devices/issues/590)).
-
-### Notifications
-
-- **Copy a sign-in code**: a notification carrying a one-time code has a *Copy* button (`y`) that puts the code in the clipboard. When Android 15 hides such a text message's notification (*Sensitive notification content hidden*), the code is read from the message itself ([#577](https://github.com/sceny/omarchy-devices/issues/577)). A date's year, as in *New sign-in on 10 Nov 2025*, is not taken for a code ([#580](https://github.com/sceny/omarchy-devices/issues/580)). A Latvian or Lithuanian message that names its code *kods* or *kodas* offers it too ([#628](https://github.com/sceny/omarchy-devices/issues/628)).
-
-### Fixes
-
-- **The panel loads on Omarchy 4.6.0**: Omarchy's new `WheelScroll` took the place of the panel's own, and the panel left the bar ([#648](https://github.com/sceny/omarchy-devices/issues/648)).
-- **A closed panel costs nothing**: the keyboard cursor, the placeholders and the waiting rings stopped animating only when hidden on the page, so behind a closed panel they ran every frame and kept the shell busy; they stop once the panel has closed ([#649](https://github.com/sceny/omarchy-devices/issues/649)).
-- **The shell's own clipboard stall is gone with Qt 6.12.1**: Qt 6.12.1 no longer makes the shell read every new clipboard while a panel has the keyboard (omacom/omarchy#8753); measured with a clipboard owner that never finishes, the shell keeps answering on 6.12.1 and stops on 6.12.0, with the Devices panel or Omarchy's own open. The architecture record and the contributor rules say so; the plugin's own clipboard rules stay as they are.
-- **A gallery file never hangs on a storage that stops answering**: opening, copying or saving a file from the phone gives up with *The device's storage does not answer* once the copy has moved nothing for 20 seconds, instead of leaving its ring spinning ([#536](https://github.com/sceny/omarchy-devices/issues/536)).
-- **The reply field grows without a jump**: a new line no longer scrolls the text up ahead of the field's growing edge, which cut the first line for a moment ([#448](https://github.com/sceny/omarchy-devices/issues/448)).
-- **The page menu's labels line up**: *Screen and apps* starts where the other entries do ([#555](https://github.com/sceny/omarchy-devices/issues/555)).
-- **A contact's name stays off every command line**: *Find in contacts app* opens the app on its own page with the name copied for its search, instead of putting the name in the address the launcher and the browser carry ([#470](https://github.com/sceny/omarchy-devices/issues/470)).
-
-## 1.0.0 — 2026-10-23
+## 1.0.0 — 2026-12-07
 
 ### Highlights
 
@@ -207,6 +187,24 @@ GitHub release with these notes.
 - **Hardening of what a click does**: saving a file from the device goes through the same checks as opening one and keeps its date; an address you already had in KDE Connect stays yours when the plugin records its own; the ask to the phone for every conversation is made at most once in ten minutes per device; root starts from `/usr/bin/pkexec`; the wait for a pairing ends on a clock; and the panel's commands never focus a text field when scripted ([#471](https://github.com/sceny/omarchy-devices/pull/471)).
 - **A call's audio follows your click**: *Audio here* and keeping the audio on the phone are decided by your own click, and the click that brings a call's audio here is armed as soon as it is made, so a quiet stretch of the call cannot drop it ([#471](https://github.com/sceny/omarchy-devices/pull/471), [#472](https://github.com/sceny/omarchy-devices/pull/472)).
 - **A quiet start**: the background watcher no longer prints a deprecation warning to the panel's error line at every start ([#474](https://github.com/sceny/omarchy-devices/pull/474)).
+
+### Screen and apps
+
+- **Wireless debugging back on from here after a restart**: when Android turns it off, *Turn it on from here* (and the problem's *Fix*) turns it on over a USB cable, or over the network when the phone still answers adb's port 5555 and trusts this computer; adb's own key check decides, and nothing is paired. On a network the phone never allowed it on, it says to allow it there; with nothing reaching the phone, to plug it in ([#590](https://github.com/sceny/omarchy-devices/issues/590)).
+
+### Notifications
+
+- **Copy a sign-in code**: a notification carrying a one-time code has a *Copy* button (`y`) that puts the code in the clipboard. When Android 15 hides such a text message's notification (*Sensitive notification content hidden*), the code is read from the message itself ([#577](https://github.com/sceny/omarchy-devices/issues/577)). A date's year, as in *New sign-in on 10 Nov 2025*, is not taken for a code ([#580](https://github.com/sceny/omarchy-devices/issues/580)). A Latvian or Lithuanian message that names its code *kods* or *kodas* offers it too ([#628](https://github.com/sceny/omarchy-devices/issues/628)).
+
+### Fixes
+
+- **The panel loads on Omarchy 4.6.0**: Omarchy's new `WheelScroll` took the place of the panel's own, and the panel left the bar ([#648](https://github.com/sceny/omarchy-devices/issues/648)).
+- **A closed panel costs nothing**: the keyboard cursor, the placeholders and the waiting rings stopped animating only when hidden on the page, so behind a closed panel they ran every frame and kept the shell busy; they stop once the panel has closed ([#649](https://github.com/sceny/omarchy-devices/issues/649)).
+- **The shell's own clipboard stall is gone with Qt 6.12.1**: Qt 6.12.1 no longer makes the shell read every new clipboard while a panel has the keyboard (omacom/omarchy#8753); measured with a clipboard owner that never finishes, the shell keeps answering on 6.12.1 and stops on 6.12.0, with the Devices panel or Omarchy's own open. The architecture record and the contributor rules say so; the plugin's own clipboard rules stay as they are.
+- **A gallery file never hangs on a storage that stops answering**: opening, copying or saving a file from the phone gives up with *The device's storage does not answer* once the copy has moved nothing for 20 seconds, instead of leaving its ring spinning ([#536](https://github.com/sceny/omarchy-devices/issues/536)).
+- **The reply field grows without a jump**: a new line no longer scrolls the text up ahead of the field's growing edge, which cut the first line for a moment ([#448](https://github.com/sceny/omarchy-devices/issues/448)).
+- **The page menu's labels line up**: *Screen and apps* starts where the other entries do ([#555](https://github.com/sceny/omarchy-devices/issues/555)).
+- **A contact's name stays off every command line**: *Find in contacts app* opens the app on its own page with the name copied for its search, instead of putting the name in the address the launcher and the browser carry ([#470](https://github.com/sceny/omarchy-devices/issues/470)).
 
 ### Issues
 
