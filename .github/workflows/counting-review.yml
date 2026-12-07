@@ -7,6 +7,18 @@ name: counting-review
 # skips it (gh pr merge) needs a green run on the head. A review posted after a
 # run starts its own run (pull_request_review). The script comes from the base
 # commit: a pull request cannot change the check that judges it.
+# Each event starts its own run, and the required check counts every run on the
+# head: the pull_request run, which fails before any review exists, stays red
+# beside a review run that passes. So a run whose review counts re-runs this
+# workflow's failed runs on the same head; each re-run reads the reviews as they
+# are now and passes. A failing run re-runs nothing, so a dismissal keeps its red
+# until a new review counts. A run started before this one and still going is
+# waited for (two minutes at most), so a pull_request run that reads the reviews
+# just before a review lands is not missed; a run started after this one does its
+# own re-run. The runs share no concurrency group: a re-run would cancel the run
+# that asked for it, and a cancelled run is red. A fork's review run has a
+# read-only token: there the re-run is refused, said in the log, and the red run
+# is re-run by hand.
 
 on:
   pull_request:
@@ -19,15 +31,15 @@ permissions:
   contents: read
   pull-requests: read
 
-concurrency:
-  group: counting-review-${{ github.event.pull_request.number || github.run_id }}
-  cancel-in-progress: true
-
 jobs:
   counting-review:
     if: github.event_name != 'pull_request_review' || github.event.pull_request.base.ref == 'develop'
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+      actions: write
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -37,3 +49,24 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: python3 dev/counting-review-check
+      - name: Re-run this check's failed runs on the head
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+          SELF: ${{ github.run_id }}
+        run: |
+          runs="repos/$REPO/actions/workflows/counting-review.yml/runs?head_sha=$HEAD"
+          for _ in $(seq 24); do
+            going=$(gh api --paginate "$runs" --jq "[.workflow_runs[] | select(.id < $SELF and .status != \"completed\")] | length" | jq -s add)
+            [ "$going" -eq 0 ] && break
+            echo "waiting for $going earlier run(s) on $HEAD"
+            sleep 5
+          done
+          ids=$(gh api --paginate "$runs" \
+            --jq ".workflow_runs[] | select(.id != $SELF and (.conclusion == \"failure\" or .conclusion == \"cancelled\")) | .id")
+          for id in $ids; do
+            echo "re-running failed run $id on $HEAD"
+            gh api -X POST "repos/$REPO/actions/runs/$id/rerun" >/dev/null \
+              || echo "::warning::run $id could not be re-run; re-run it by hand"
+          done
