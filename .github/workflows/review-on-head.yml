@@ -41,7 +41,7 @@ jobs:
           HEAD: ${{ github.event.pull_request.head.sha }}
         run: |
           count=$(gh api --paginate "repos/$REPO/pulls/$PR/reviews" \
-            | jq -s --arg head "$HEAD" '[.[][] | select(.commit_id == $head and (.state == "COMMENTED" or .state == "APPROVED"))] | length')
+            | jq -s --arg head "$HEAD" '[.[][] | select(.commit_id == $head and (.state == "COMMENTED" or .state == "APPROVED") and (.author_association == "OWNER" or .author_association == "MEMBER" or .author_association == "COLLABORATOR"))] | length')
           echo "reviews on $HEAD: $count"
           if [ "$count" -eq 0 ]; then
             echo "No review is posted on the head commit $HEAD. Review the change on this head."

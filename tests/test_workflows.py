@@ -286,6 +286,45 @@ class ShippedWorkflows(unittest.TestCase):
                 self.assertGreater(len(reason.split()), 4, "%s %s: say why" % (job, scope))
 
 
+class ReviewOnHead(unittest.TestCase):
+    """The review-on-head check counts only reviews by someone with write access to
+    the repository (author_association OWNER, MEMBER or COLLABORATOR), on the head."""
+
+    HEAD = "a" * 40
+    PROGRAM = re.compile(r"""jq -s --arg head "\$HEAD" '([^']*)'""")
+
+    def count(self, *pages):
+        with open(os.path.join(WORKFLOWS, "review-on-head.yml")) as handle:
+            program = self.PROGRAM.search(handle.read())
+        self.assertIsNotNone(program, "review-on-head.yml: the review filter is not found")
+        text = "".join(json.dumps(page) for page in pages)
+        run = subprocess.run(["jq", "-s", "--arg", "head", self.HEAD, program.group(1)],
+                             input=text, capture_output=True, text=True, check=True)
+        return int(run.stdout)
+
+    @staticmethod
+    def review(state="COMMENTED", association="OWNER", commit=None):
+        return {"commit_id": commit or ReviewOnHead.HEAD, "state": state, "author_association": association}
+
+    def test_a_review_by_someone_with_write_access_on_the_head_counts(self):
+        for association in ("OWNER", "MEMBER", "COLLABORATOR"):
+            for state in ("COMMENTED", "APPROVED"):
+                with self.subTest(association=association, state=state):
+                    self.assertEqual(self.count([self.review(state, association)]), 1)
+
+    def test_a_stranger_review_on_the_head_does_not_count(self):
+        for association in ("NONE", "CONTRIBUTOR", "FIRST_TIME_CONTRIBUTOR", "FIRST_TIMER", "MANNEQUIN"):
+            with self.subTest(association=association):
+                self.assertEqual(self.count([self.review("COMMENTED", association)]), 0)
+
+    def test_a_review_on_another_commit_or_dismissed_does_not_count(self):
+        self.assertEqual(self.count([self.review(commit="b" * 40)]), 0)
+        self.assertEqual(self.count([self.review("DISMISSED")]), 0)
+
+    def test_every_page_is_read(self):
+        self.assertEqual(self.count([self.review("COMMENTED", "NONE")], [self.review("APPROVED", "MEMBER")]), 1)
+
+
 class DevelopNotice(unittest.TestCase):
     """The notice's issue names each failing rule and where it is, never the text
     it matched: the checker's output in CI does not print the match, and the
