@@ -106,7 +106,7 @@ clipboard settings in KDE Connect's config (*Rules*).
 | `manifest.json` | id, entry points, settings and their defaults |
 | `dev/marketplace-check.mjs` | the marketplace's validation and security baseline on one commit (CI job `marketplace-check`) |
 | `dev/public-text-check`, `dev/public-text-rules.json` | the rules for the public text of a pull request or an issue and for the standing texts, as patterns in data (CI workflow `public-text`, `tests/test_public_text.py`) |
-| `dev/release-hold` | the lock on `develop` for a release candidate: `install`, `set`, `fix <pr> <sha> [--merge]`, `lift`, `status` (`tests/test_release_hold.py`) |
+| `dev/release-hold` | the lock on a release candidate's branch (`candidate-X.Y.Z`): `install`, `set`, `fix <pr> <sha> [--merge]`, `lift`, `status` (`tests/test_release_hold.py`) |
 
 ## Rules
 
@@ -875,7 +875,8 @@ run in order; the detail, the checklist and the record templates are in
 - **Every release runs the same chain**, created together at the start
   (`docs/internals/releasing.md`, *The release template*). Three kinds: a
   **minor** (a new feature) and a **patch** (fixes only) are a `release-X.Y.Z`
-  branch from `develop`, into `develop` and then `develop` into `main`; an
+  branch from `develop`, into `develop`, then the candidate's own branch
+  `candidate-X.Y.Z` into `main`; an
   **urgent** fix (needed by users now, or a maintainer's finding) is a
   `fix-X.Y.Z` branch from `main`, into `main` and then `main` into `develop`,
   only after the owner's go. The chain: prepare (`dev/release-prepare`), the
@@ -927,15 +928,18 @@ run in order; the detail, the checklist and the record templates are in
   comments on a marketplace issue, and any open upstream report, are
   answered or routed to their owner on the day they arrive (Omar's daily
   check).
-- **The release hold on `develop`** (`docs/internals/releasing.md`, *The
-  release hold*): a candidate is held by the lock `dev/release-hold set`
-  enforces. Set it before the release-prepare pull request lands and land
-  that pull request, and every candidate fix, with `dev/release-hold fix
-  <pr> <sha>`, the head the review read. `dev/release-hold lift` runs after the release has landed and
-  `develop` is level with `main`, or when the release is called off.
+- **The release hold is on the candidate only** (`docs/internals/releasing.md`,
+  *The release hold*): once the release-prepare pull request is merged into
+  `develop`, the candidate SHA gets its own branch, `candidate-X.Y.Z`, locked
+  by `RELEASE_HOLD_BASE=candidate-X.Y.Z dev/release-hold set`. Every candidate
+  fix is a pull request into that branch, merged with `dev/release-hold fix
+  <pr> <sha>`, the head the review read. `develop` is never held: the rig,
+  the sandbox, CI and the next version's work keep landing while the chain
+  waits. `lift` runs after the release has landed and `develop` carries it,
+  or when the release is called off.
 - **An urgent fix does not use the hold** (`fix-X.Y.Z` from `main`): its chain never sets the lock, and its pull request into `main` is not held.
 - An urgent fix's back-merge is the release run's own: `dev/develop-sync` merges `main` into `develop` and pushes it with the deploy key, which passes the lock, hold set or not.
-- A conflicting back-merge while a hold is set: a merge commit on `merge-main-X.Y.Z-into-develop`, passed with `dev/release-hold fix <pr> <sha> --merge` (*The release hold*, `docs/internals/releasing.md`).
+- A conflicting back-merge: a merge commit on `merge-main-X.Y.Z-into-develop`. While a candidate is held, an urgent fix on `main` also goes into `candidate-X.Y.Z`, as a merge commit passed with `dev/release-hold fix <pr> <sha> --merge` (*The release hold*, `docs/internals/releasing.md`).
 
 0. **Check the freeze** with `dev/release-prepare --check-freeze` (*Workflow*).
    A marketplace issue still open means `main` is frozen: say so and release
@@ -953,7 +957,8 @@ run in order; the detail, the checklist and the record templates are in
    on the big things), *Issues* and *Pull requests without an issue* (each
    linked, with its title), and *Upgrading* when a setting or a default
    changes. Pull request into `develop`, CI green, squash-merge.
-   The candidate is the head of `develop` once that pull request is merged.
+   The candidate is the commit that merge made; it gets its own branch,
+   `candidate-X.Y.Z`, and the hold (*The release hold*).
    The security review task opens with the regression, when the release
    branch is prepared.
    Steps 1a to 1c run on it before anything touches `main`; the status page
@@ -987,8 +992,8 @@ run in order; the detail, the checklist and the record templates are in
    marketplace before the owner has said go for this release, after 1c. A
    go for one release is not a go for the next; an urgent fix for users
    needs its own.
-2. **Merge `develop` into `main`** through a pull request titled
-   *Release X.Y.Z* (`gh pr create --base main --head develop`), CI green,
+2. **Merge `candidate-X.Y.Z` into `main`** through a pull request titled
+   *Release X.Y.Z* (`gh pr create --base main --head candidate-X.Y.Z`), CI green,
    merged with a merge commit, never squashed, so both branches keep one
    history (a single-parent commit on `main` fails the `release` run after it
    tags). The `release` check on that pull request fails while the
@@ -1005,12 +1010,13 @@ run in order; the detail, the checklist and the record templates are in
    ```bash
    git tag -a vX.Y.Z -m "Devices X.Y.Z" origin/main && git push origin vX.Y.Z
    gh release create vX.Y.Z --title "Devices X.Y.Z" --notes-file notes.md --verify-tag --latest
-   git fetch origin && git switch develop && git merge --ff-only origin/main && git push
    ```
 
-   A back-merge of `main` into `develop` (after a squashed release, *Releasing*
+   and bring `develop` level with `main` by a back-merge. A back-merge of
+   `main` into `develop` (this one, or after a squashed release, *Releasing*
    in `docs/internals/releasing.md`) is a pull request from
-   `merge-main-X.Y.Z-into-develop`, with no task id in the branch name.
+   `merge-main-X.Y.Z-into-develop`, merged with a merge commit, with no task
+   id in the branch name.
 
 4. **Request the marketplace review** (`omacom/omarchy-plugin-marketplace`)
    once the release is published and the owner has said go for the request
