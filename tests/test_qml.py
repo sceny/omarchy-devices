@@ -927,6 +927,45 @@ class QmldirListsEveryComponent(unittest.TestCase):
         self.assertEqual(self.used_by_name(sources, listed), [("Single", "Gone2"), ("Uses", "Gone")])
 
 
+class NoNameTakenByOmarchy(unittest.TestCase):
+    """An explicit `import qs.Ui` outranks this folder's own types, so a
+    component here named as one in an Omarchy module the plugin imports is
+    never the one used: Omarchy 4.6.0 added `WheelScroll` to qs.Ui, ours
+    was shadowed, `motion` was "non-existent", and the panel left the bar.
+    Read from the Omarchy shell installed here; skipped without one."""
+
+    SHELL = "/usr/share/omarchy/shell"
+
+    def names(self, text):
+        return {m.group(1) for m in re.finditer(r"^(?:singleton\s+)?(\w+)\s+\d+(?:\.\d+)?\s+\S+\.qml\s*$", text, re.M)}
+
+    def imported(self):
+        mods = set()
+        for path in glob.glob(os.path.join(ROOT, "*.qml")):
+            with open(path) as f:
+                mods |= set(re.findall(r"^import\s+qs\.(\w+)\s*$", f.read(), re.M))
+        return sorted(mods)
+
+    def test_no_component_here_is_named_as_omarchy_s(self):
+        if not os.path.isdir(self.SHELL):
+            self.skipTest("no Omarchy shell installed here")
+        with open(os.path.join(ROOT, "qmldir")) as f:
+            ours = self.names(f.read())
+        taken = []
+        for mod in self.imported():
+            path = os.path.join(self.SHELL, mod, "qmldir")
+            if not os.path.exists(path):
+                continue
+            with open(path) as f:
+                taken += ["%s (qs.%s)" % (n, mod) for n in sorted(ours & self.names(f.read()))]
+        self.assertEqual(taken, [])
+
+    def test_the_check_reads_a_qmldir(self):
+        self.assertEqual(self.names("module qs.Ui\nsingleton Style 1.0 Style.qml\nWheelScroll 1.0 WheelScroll.qml\nPanel Panel.qml\n"),
+                         {"Style", "WheelScroll"})
+        self.assertIn("Ui", self.imported())
+
+
 def text_items_not_plain(path):
     """file:line of each Text or Label that does not write `textFormat: Text.PlainText`
     itself (a child's line does not count). Qt's default, AutoText, renders a

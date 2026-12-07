@@ -478,7 +478,7 @@ Item {
 
         ListView {
           id: rowList
-          WheelScroll { flickable: rowList; motion: view.motion }
+          WheelGlide { flickable: rowList; motion: view.motion }
           Layout.fillWidth: true
           Layout.fillHeight: true
           clip: true
@@ -702,7 +702,7 @@ Item {
 
         ListView {
           id: detailList
-          WheelScroll { flickable: detailList; motion: view.motion }
+          WheelGlide { flickable: detailList; motion: view.motion }
           Layout.fillWidth: true
           Layout.fillHeight: true
           clip: true
