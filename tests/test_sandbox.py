@@ -40,13 +40,27 @@ GOOD_SHA = "a" * 40
 REPO = "sceny/omarchy-devices"
 
 
+# The allocator every test's script reaches instead of the machine's own: dev/sandbox finds
+# machine-host from the passwd home, which a test's HOME does not move, so a test env that
+# leaves it out takes real leases (EveryTestEnvHasTheStubAllocator).
+_ALLOCATOR_DIR = tempfile.mkdtemp(prefix="sandbox-test-allocator.")
+ALLOCATOR = os.path.join(_ALLOCATOR_DIR, "machine-host")
+with open(ALLOCATOR, "w") as _f:
+    _f.write('#!/bin/sh\n[ "$1 $2" = "lease acquire" ] && echo "l-1796600000-0a1b2c 4"\nexit 0\n')
+os.chmod(ALLOCATOR, 0o755)
+
+
+def tearDownModule():
+    shutil.rmtree(_ALLOCATOR_DIR, True)
+
+
 def sandbox(*args):
     return subprocess.run(
         ["bash", SANDBOX, *args],
         capture_output=True,
         text=True,
         timeout=60,
-        env={"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": os.environ.get("HOME", "/nonexistent")},
+        env={"SANDBOX_MACHINE_HOST": ALLOCATOR, "PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": os.environ.get("HOME", "/nonexistent")},
     )
 
 
@@ -129,6 +143,7 @@ class SliceUnit(unittest.TestCase):
         os.mkdir(self.bin)
         self.stub("podman", "exit 0")
         self.env = {
+            "SANDBOX_MACHINE_HOST": ALLOCATOR,
             "PATH": self.bin + os.pathsep + os.environ.get("PATH", "/usr/bin:/bin"),
             "HOME": self.tmp.name,
             "SANDBOX_STATE": self.state,
@@ -405,7 +420,9 @@ pm() {
   local held; held=$(<"$WORK/held")
   case "$1 $2" in
   "image exists") return 0 ;;
-  "run -d") echo "run $*" >>"$WORK/log"; return 0 ;;
+  "run -d") echo "run $*" >>"$WORK/log"; [[ ${RUN_FAILS:-0} == 0 ]]; return ;;
+  "container inspect") echo c0ffee; return 0 ;;
+  "rm -f") echo "rm $*" >>"$WORK/log"; return 0 ;;
   esac
   if [[ $1 == ps && "$*" == *"=1"* ]]; then
     local i; for ((i = 1; i <= held; i++)); do echo "sceny-sandbox-dev-held000$i"; done
@@ -419,25 +436,49 @@ sleep() {
 dev_start "$@"
 """
 
+    # The allocator: MH_MODE grant (an 8 GiB lease, as sandbox:session's limit), busy or refused.
+    MACHINE_HOST = r"""#!/bin/bash
+echo "$*" >>"$WORK/mh"
+[[ $1 == lease && $2 == acquire ]] || exit 0
+case $MH_MODE in
+grant) echo "l-1796600000-0a1b2c 8" ;;
+busy) echo "ticket q-1" ; echo "machine-host: queued: memory, position 1" >&2; exit 75 ;;
+refused) echo "machine-host: unknown or not-requestable class sandbox:session" >&2; exit 69 ;;
+esac
+"""
+
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.work = self.tmp.name
         open(os.path.join(self.work, "log"), "w").close()
+        self.mh = os.path.join(self.work, "machine-host")
+        with open(self.mh, "w") as f:
+            f.write(self.MACHINE_HOST)
+        os.chmod(self.mh, 0o755)
 
     def tearDown(self):
         self.tmp.cleanup()
 
-    def start(self, held, frees, *args):
+    def start(self, held, frees, *args, mh="grant", run_fails=False, allocator=True):
         with open(os.path.join(self.work, "held"), "w") as f:
             f.write(f"{held}\n")
-        env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": self.work, "SANDBOX": SANDBOX, "WORK": self.work,
-               "FREES": "1" if frees else "0", "SANDBOX_STATE": os.path.join(self.work, "state"), "SANDBOX_DEV_MAX": "2"}
+        env = {"SANDBOX_MACHINE_HOST": ALLOCATOR, "PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": self.work, "SANDBOX": SANDBOX, "WORK": self.work,
+               "FREES": "1" if frees else "0", "SANDBOX_STATE": os.path.join(self.work, "state"), "SANDBOX_DEV_MAX": "2",
+               "SANDBOX_MACHINE_HOST": self.mh if allocator else os.path.join(self.work, "none"), "MH_MODE": mh,
+               "RUN_FAILS": "1" if run_fails else "0"}
         os.makedirs(env["SANDBOX_STATE"], exist_ok=True)
         r = subprocess.run(["bash", "-c", self.HARNESS, "harness", "--repo", REPO, *args],
                            capture_output=True, text=True, timeout=60, env=env)
         with open(os.path.join(self.work, "log")) as f:
             log = f.read().splitlines()
         return r, [line for line in log if line.startswith("sleep")], [line for line in log if line.startswith("run")]
+
+    def allocator(self):
+        path = os.path.join(self.work, "mh")
+        if not os.path.exists(path):
+            return []
+        with open(path) as f:
+            return f.read().splitlines()
 
     def test_a_free_slot_starts_at_once(self):
         r, sleeps, runs = self.start(1, False)
@@ -474,6 +515,155 @@ dev_start "$@"
                 self.assertEqual(r.returncode, 2)
                 self.assertIn("--wait is 0 to 14400 seconds", r.stderr)
                 self.assertEqual(runs, [])
+
+
+class DevStartLease(DevStartWait):
+    """`dev start` takes a sandbox:session lease before the container starts: the
+    container's memory is the lease's limit, /tmp is sized inside it, and a refusal stops
+    the start with the allocator's reason, nothing started."""
+
+    def test_the_lease_comes_first_and_is_the_containers_memory(self):
+        r, sleeps, runs = self.start(0, False, "--ttl", "1800")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        calls = self.allocator()
+        self.assertEqual(len(calls), 2, calls)
+        self.assertRegex(calls[0], r"^lease acquire --class sandbox:session --workload dev start devices --holder-pid \d+ --tree \S+@\S+ --ttl 1800 --no-wait$")
+        self.assertEqual(calls[1], "lease bind l-1796600000-0a1b2c --container c0ffee")
+        self.assertEqual(len(runs), 1)
+        self.assertIn("--memory 8192m --memory-swap 8192m", runs[0])
+        self.assertIn("--label org.sceny.sandbox.lease=l-1796600000-0a1b2c", runs[0])
+        self.assertIn("/tmp:rw,exec,nosuid,nodev,size=7680m,", runs[0], "the emulator's own free-space check")
+
+    def test_a_session_without_an_emulator_gets_tmp_inside_its_lease(self):
+        r, sleeps, runs = self.start(0, False, "--repo", "sceny/omarchy-paperclipai")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("/tmp:rw,exec,nosuid,nodev,size=2560m,", runs[0])
+
+    def test_with_wait_it_waits_in_the_allocators_queue(self):
+        r, sleeps, runs = self.start(0, False, "--wait", "60")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertNotIn("--no-wait", self.allocator()[0])
+
+    def test_a_busy_allocator_stops_the_start_with_its_reason(self):
+        r, sleeps, runs = self.start(0, False, mh="busy")
+        self.assertEqual(r.returncode, 75, r.stderr)
+        self.assertIn("no sandbox:session lease from the allocator: queued: memory, position 1", r.stderr)
+        self.assertEqual(runs, [])
+
+    def test_a_refusal_stops_the_start_with_its_reason(self):
+        r, sleeps, runs = self.start(0, False, mh="refused")
+        self.assertEqual(r.returncode, 69, r.stderr)
+        self.assertIn("refused: unknown or not-requestable class sandbox:session", r.stderr)
+        self.assertEqual(runs, [])
+
+    def test_no_allocator_no_session(self):
+        r, sleeps, runs = self.start(0, False, allocator=False)
+        self.assertEqual(r.returncode, 69, r.stderr)
+        self.assertIn("the allocator is not installed", r.stderr)
+        self.assertEqual(runs, [])
+
+    def test_a_container_that_does_not_start_gives_the_lease_back(self):
+        r, sleeps, runs = self.start(0, False, run_fails=True)
+        self.assertEqual(r.returncode, 2, r.stderr)
+        self.assertEqual(self.allocator()[-1], "lease release l-1796600000-0a1b2c")
+
+    def test_a_full_rig_takes_no_lease(self):
+        r, sleeps, runs = self.start(2, False)
+        self.assertEqual(r.returncode, 2)
+        self.assertEqual(self.allocator(), [])
+
+
+class EveryContainerIsLeased(unittest.TestCase):
+    """Each podman container in sandbox.slice is bound to a lease, and its memory is the
+    lease's: the allocator records a kill in a container it does not know as `unleased`."""
+
+    @classmethod
+    def setUpClass(cls):
+        with open(SANDBOX) as f:
+            cls.script = f.read()
+
+    def test_each_container_function_binds_a_lease(self):
+        found = []
+        for m in re.finditer(r"(?ms)^([a-z_]+)\(\) \{[^\n]*\n.*?^\}$", self.script):
+            body = m.group(0)
+            if '--cgroup-parent "$SB_CGROUP"' not in body:
+                continue
+            found.append(m.group(1))
+            with self.subTest(function=m.group(1)):
+                self.assertTrue("bind_when_running" in body or "lease_bind" in body, m.group(1))
+        self.assertEqual(sorted(found), ["dev_assemble", "dev_start", "pins_check", "reencode_pngs", "run_unit"])
+
+    def test_no_memory_is_set_but_the_leases(self):
+        for size in re.findall(r"--memory (\S+)", self.script):
+            with self.subTest(size=size):
+                self.assertIn(size, ('"$mem"', "256m"))
+        self.assertNotIn("SANDBOX_MEMORY", self.script)
+        self.assertNotIn("SANDBOX_TMP_SIZE", self.script)
+
+    def test_a_run_takes_its_lease_before_the_store_and_its_units(self):
+        run = self.script[self.script.index("cmd_run() {") :]
+        self.assertLess(run.index('lease_take "$class"'), run.index("store_lock_acquire"))
+        self.assertIn("class=sandbox:device", run)
+        self.assertIn("lease_give \"$SB_LEASE\"", self.script[self.script.index("run_cleanup() {") :])
+
+
+class EveryTestEnvHasTheStubAllocator(unittest.TestCase):
+    """No test here reaches the machine's own allocator: a test that did took real leases."""
+
+    def test_every_env_names_the_stub(self):
+        with open(__file__) as f:
+            text = f.read()
+        envs = re.findall(r'(?s)(?:env\s*=\s*|env=)(\{.*?\n?.*?\})', text)
+        self.assertGreater(len(envs), 20)
+        for env in envs:
+            if '"PATH"' not in env and "**os.environ" not in env:
+                continue
+            with self.subTest(env=env[:60]):
+                self.assertIn('"SANDBOX_MACHINE_HOST"', env)
+
+
+class TmpFitsTheLease(unittest.TestCase):
+    """/tmp is a tmpfs charged to the container's memory: full, beside the work, it fits
+    under the cap. At 10 GB with a 12 GB /tmp and two emulators it did not."""
+
+    def size(self, gib, own):
+        r = subprocess.run(["bash", "-c", f'source "{SANDBOX}" help >/dev/null; tmp_size {gib} {own}'],
+                           capture_output=True, text=True, timeout=30, env={"SANDBOX_MACHINE_HOST": ALLOCATOR, "PATH": os.environ.get("PATH", "/usr/bin:/bin")})
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return int(r.stdout.strip().rstrip("m"))
+
+    def own(self, name):
+        with open(SANDBOX) as f:
+            return float(re.search(rf"(?m)^{name}=([0-9.]+)$", f.read()).group(1))
+
+    def test_a_full_tmp_and_the_work_fit_under_the_cap(self):
+        rig, unit = self.own("SB_RIG_OWN_GIB"), self.own("SB_UNIT_OWN_GIB")
+        for gib in (4, 6, 8, 10, 16):
+            for own in (rig, unit):
+                if own * 4 / 3 > gib:
+                    continue
+                with self.subTest(gib=gib, own=own):
+                    self.assertLessEqual(self.size(gib, own) + own * 1024, gib * 1024)
+
+    def test_the_session_and_rig_sizes(self):
+        self.assertEqual(self.size(8, self.own("SB_RIG_OWN_GIB")), 2560)
+        self.assertEqual(self.size(4, self.own("SB_UNIT_OWN_GIB")), 2048)
+        self.assertEqual(self.size(1, self.own("SB_UNIT_OWN_GIB")), 256, "a cap set small (the memory bomb) still has a /tmp")
+
+    def test_the_emulators_tmp_is_its_boot_check_and_one_rig_fits_beside_its_use(self):
+        # The emulator refuses to boot with less free than "need 7372.80 MB" (1.2 x its 6 GiB
+        # data partition). One booted rig under `dev/rig check` in an 8 GiB lease: anon 4.37 GB,
+        # /tmp and the other tmpfs 1.34 GB, oom_kill 0.
+        tmp = self.own("SB_EMULATOR_TMP_MIB") * 2**20
+        self.assertGreater(tmp, 7372.8 * 2**20)
+        self.assertLess(4.37e9 + 1.34e9 + 2**30, 8 * 2**30, "one rig's use and a GiB to spare fit the session's lease")
+
+    def test_a_rig_reserves_more_than_one_measured_rig(self):
+        # One rig's anon in a devices session peaked at 4.33 GB under `dev/rig check`; two
+        # emulators were 8.36 GB. The reserve holds one rig, never two.
+        rig = self.own("SB_RIG_OWN_GIB") * 2**30
+        self.assertGreater(rig, 4.33e9)
+        self.assertLess(rig, 8.36e9)
 
 
 class Profiles(unittest.TestCase):
@@ -590,7 +780,7 @@ class DevSide(unittest.TestCase):
 
     def run_verb(self, *args):
         return subprocess.run(["bash", DEVSIDE, *args], capture_output=True, text=True, timeout=30,
-                              env={"PATH": os.environ.get("PATH", "/usr/bin:/bin")})
+                              env={"SANDBOX_MACHINE_HOST": ALLOCATOR, "PATH": os.environ.get("PATH", "/usr/bin:/bin")})
 
     def test_a_name_is_lower_case_words(self):
         for name in ("../x", "A", "a b", "a/b", "-x", "", "x" * 62, "a;b", "$(id)"):
@@ -642,7 +832,7 @@ class DevSideRigUp(unittest.TestCase):
 
     def run_verb(self, src, *args):
         return subprocess.run(["bash", DEVSIDE, *args], capture_output=True, text=True, timeout=30,
-                              env={"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "DEVSIDE_SRC": src})
+                              env={"SANDBOX_MACHINE_HOST": ALLOCATOR, "PATH": os.environ.get("PATH", "/usr/bin:/bin"), "DEVSIDE_SRC": src})
 
     def calls(self):
         with open(self.log) as f:
@@ -673,6 +863,14 @@ class DevSideRigUp(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(self.calls(), ["--rig r1 status"])
 
+    def test_up_refuses_a_second_rig(self):
+        # Two `dev up` in one session ran two emulators in its one lease.
+        src = self.stub(rigs='{"id":"r1"}')
+        r = self.run_verb(src, "up", "600")
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("already has a rig (r1)", r.stderr)
+        self.assertFalse(os.path.exists(self.log))
+
     def test_up_takes_bare(self):
         src = self.stub()
         r = self.run_verb(src, "up", "--bare", "--no-phone", "600")
@@ -687,7 +885,7 @@ class TreeTar(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         root = os.path.realpath(tmp.name)
-        env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": root, "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_SYSTEM": "/dev/null"}
+        env = {"SANDBOX_MACHINE_HOST": ALLOCATOR, "PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": root, "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_SYSTEM": "/dev/null"}
         self.env = env
         subprocess.run(["git", "init", "-q", root], check=True, env=env)
         return root
@@ -943,7 +1141,7 @@ class Verdict(unittest.TestCase):
             capture_output=True,
             text=True,
             timeout=60,
-            env={"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": os.environ.get("HOME", "/nonexistent"), "SANDBOX_MAX_RESULT": "$(id)"},
+            env={"SANDBOX_MACHINE_HOST": ALLOCATOR, "PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": os.environ.get("HOME", "/nonexistent"), "SANDBOX_MAX_RESULT": "$(id)"},
         )
         self.assertNotEqual(r.returncode, 0)
 
@@ -1126,7 +1324,7 @@ class ReadResult(unittest.TestCase):
         for name in (".git/config", ".envrc", "CLAUDE.md", "claude.MD", "Agents.md", "GEMINI.md", ".claude/settings.json", "mise.toml",
                      ".tool-versions", "conftest.py", "refs/x", "objects/x", "sub/.hidden", "-rf", "'x\\n'", "'CLAUDE.md\\n'", "'mise.local.toml\\n'"):
             self.assertIn(name, self.skipped)
-        env = {"PATH": os.environ.get("PATH", "/usr/bin"), "GIT_CEILING_DIRECTORIES": self.tmp.name}
+        env = {"SANDBOX_MACHINE_HOST": ALLOCATOR, "PATH": os.environ.get("PATH", "/usr/bin"), "GIT_CEILING_DIRECTORIES": self.tmp.name}
         for d in (self.root, self.dest):
             self.assertNotEqual(subprocess.run(["git", "-C", d, "rev-parse", "--git-dir"], capture_output=True, env=env).returncode, 0)
 
@@ -1239,7 +1437,7 @@ class OutputPlace(unittest.TestCase):
             plain = os.path.join(tmp, "plain")
             for d in (work, bare, plain):
                 os.makedirs(d)
-            env = {"PATH": os.environ.get("PATH", "/usr/bin"), "GIT_CEILING_DIRECTORIES": tmp, "HOME": tmp}
+            env = {"SANDBOX_MACHINE_HOST": ALLOCATOR, "PATH": os.environ.get("PATH", "/usr/bin"), "GIT_CEILING_DIRECTORIES": tmp, "HOME": tmp}
             subprocess.run(["git", "init", "-q", work], check=True, env=env)
             os.makedirs(os.path.join(bare, "objects"))
             os.makedirs(os.path.join(bare, "refs"))
@@ -1292,7 +1490,7 @@ class SandboxLock(unittest.TestCase):
                     f"SB_UID=$(id -u)\nSB_STATE=\"$STATE\"\npm() {{ printf '%s\\n' \"$PM_NAMES\"; }}\n"
                     f"dev_names() {{ printf '%s' \"$DEV_NAMES\"; }}\n{func}store_processes_left\n"
                 )
-                env = {**os.environ, "STATE": state, "PM_NAMES": "\n".join(names), "DEV_NAMES": "\n".join(dev)}
+                env = {**os.environ, "SANDBOX_MACHINE_HOST": ALLOCATOR, "STATE": state, "PM_NAMES": "\n".join(names), "DEV_NAMES": "\n".join(dev)}
                 r = subprocess.run(["bash"], input=script, capture_output=True, text=True, timeout=20, env=env)
                 return r.stdout
 
@@ -1339,7 +1537,7 @@ class SignalHandlingMechanism(unittest.TestCase):
         self.assertIn("archive", foreground[0])
         for i in pipes:
             if lines[i].rstrip().endswith("&"):
-                self.assertTrue(any(l.strip().startswith("wait ") for l in lines[i + 1:i + 4]), f"no wait after line {i + 1}: {lines[i]}")
+                self.assertTrue(any(l.strip().startswith("wait ") for l in lines[i + 1:i + 5]), f"no wait after line {i + 1}: {lines[i]}")
 
     def test_trap_lines_include_hup(self):
         """Every `trap '... INT TERM'` line must also include HUP."""
@@ -1417,7 +1615,7 @@ class BuildContext(unittest.TestCase):
             os.path.join(ROOT, "dev", "sandbox.d", "Containerfile"),
             os.path.join(self.repo, "dev", "sandbox.d", "Containerfile"),
         )
-        git_env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": tmp, "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_SYSTEM": "/dev/null"}
+        git_env = {"SANDBOX_MACHINE_HOST": ALLOCATOR, "PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": tmp, "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_SYSTEM": "/dev/null"}
         subprocess.run(["git", "-C", self.repo, "init", "-q"], check=True, env=git_env)
         subprocess.run(["git", "-C", self.repo, "add", "dev"], check=True, env=git_env)
         subprocess.run(
@@ -1447,7 +1645,7 @@ class BuildContext(unittest.TestCase):
             "}\n"
             f"{command}\n"
         )
-        env = {"PATH": self.path, "HOME": self.tmp, "SANDBOX_STATE": self.state, "PM_LOG": self.log, "FAKE_PGREP": pgrep, "FAKE_EXTERNAL": external, "FAKE_CONTAINERS": containers}
+        env = {"SANDBOX_MACHINE_HOST": ALLOCATOR, "PATH": self.path, "HOME": self.tmp, "SANDBOX_STATE": self.state, "PM_LOG": self.log, "FAKE_PGREP": pgrep, "FAKE_EXTERNAL": external, "FAKE_CONTAINERS": containers}
         return subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=60, env=env)
 
     def pm_calls(self):
@@ -1541,7 +1739,7 @@ class StaleRuns(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             state = os.path.join(tmp, "state")
             runs = os.path.join(state, "runs")
-            env = {"PATH": path_with_slice_loaded(tmp), "HOME": tmp, "SANDBOX_STATE": state}
+            env = {"SANDBOX_MACHINE_HOST": ALLOCATOR, "PATH": path_with_slice_loaded(tmp), "HOME": tmp, "SANDBOX_STATE": state}
             killed = subprocess.Popen(
                 ["bash", "-c", self.script("sleep 60")],
                 env=env,
@@ -1634,9 +1832,11 @@ class StaleRunsKeptWhileMounted(unittest.TestCase):
         self.assertEqual(sorted(os.listdir(self.runs)), ["aaaa0001", "aaaa0002"], r.stdout)
 
     def test_nothing_is_removed_when_a_container_cannot_be_inspected(self):
-        r = self.clear(ps="echo sceny-sandbox-1", inspect="exit 1")
+        r = self.clear(ps="echo sceny-sandbox-1", inspect="echo 'Error: container not known' >&2; exit 1")
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(sorted(os.listdir(self.runs)), ["aaaa0001", "aaaa0002"], r.stdout)
+        self.assertIn("kept every run directory: podman could not say what its containers mount: Error: container not known",
+                      r.stdout, "a directory kept for an unreadable container is said, not silent")
 
 
 class DevStatusIsUtc(unittest.TestCase):
@@ -1659,7 +1859,7 @@ class DevStatusIsUtc(unittest.TestCase):
                 "dev_expire() { :; }\n"
                 "dev_status\n"
             )
-            env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": state, "SANDBOX_STATE": state,
+            env = {"SANDBOX_MACHINE_HOST": ALLOCATOR, "PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": state, "SANDBOX_STATE": state,
                    "TZ": "America/Vancouver"}
             return subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=60, env=env)
 
@@ -1704,7 +1904,7 @@ def match(c):
     return True
 def fmt(cid, c):
     form = args[args.index("--format") + 1]
-    status = {"running": "Up", "exited": "Exited"}[c["state"]]
+    status = {"running": "Up", "exited": "Exited", "removing": "Removing"}[c["state"]]
     form = re.sub(r'\{\{index \.Labels "([^"]+)"\}\}', lambda m: c["labels"].get(m.group(1), ""), form)
     return form.replace("{{.ID}}", cid).replace("{{.Names}}", c["name"]).replace("{{.Status}}", status).replace("{{.State}}", c["state"])
 def cid_of(ref):
@@ -1720,6 +1920,9 @@ if cmd == "ps":
             print(cid if "-q" in args or "-aq" in args else fmt(cid, c))
 elif cmd == "inspect":
     for cid in map(cid_of, args[3:]):
+        if store[cid]["state"] == "removing":
+            # A removal killed half-way: listed, its storage already gone.
+            sys.exit(f'Error: getting container from store "{cid}": container not known')
         label = re.search(r'index \.Config\.Labels "([^"]+)"', args[2])
         if label:
             print(store[cid]["labels"].get(label.group(1), ""))
@@ -1733,6 +1936,8 @@ elif cmd == "inspect":
             for m in store[cid]["mounts"]:
                 print(m)
 elif cmd == "rm":
+    if os.environ.get("FAKE_RM_FAILS"):
+        sys.exit("Error: " + os.environ["FAKE_RM_FAILS"])
     for cid in [cid_of(a) for a in args[1:] if not a.startswith("-") and a != "0"]:
         store.pop(cid, None)
         with open(path + ".rm", "a") as f:
@@ -1774,7 +1979,7 @@ class FakeStore(unittest.TestCase):
         return {"name": f"sceny-sandbox-{run}", "state": state, "labels": {"org.sceny.sandbox": run, **labels},
                 "mounts": [os.path.join(self.runs, run, "src.tar")], "started": int(time.time()), "conmon": 0}
 
-    def sandbox(self, call):
+    def sandbox(self, call, **extra):
         # The store's path reaches the shell only through the environment, so no
         # process of the test carries it on its command line (verify-clean looks).
         script = (
@@ -1783,8 +1988,8 @@ class FakeStore(unittest.TestCase):
             'pm() { python3 "$FAKE_PODMAN" "$@"; }\n'
             f"{call}\n"
         )
-        env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": self.tmp, "SANDBOX_STATE": self.state,
-               "SANDBOX": SANDBOX, "FAKE_PODMAN": self.fake, "FAKE_PODMAN_STATE": self.store}
+        env = {"SANDBOX_MACHINE_HOST": ALLOCATOR, "PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": self.tmp, "SANDBOX_STATE": self.state,
+               "SANDBOX": SANDBOX, "FAKE_PODMAN": self.fake, "FAKE_PODMAN_STATE": self.store, **extra}
         return subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=60, env=env)
 
 
@@ -1829,6 +2034,38 @@ class KilledRunsContainers(FakeStore):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertEqual(self.removed(), [], r.stderr)
         self.assertIn("killed01", os.listdir(self.runs), "a directory a container still mounts stays")
+
+
+class KilledWhileRemoved(FakeStore):
+    """A run killed while its own podman rm ran leaves its container in `removing`, storage gone: the next run removes it and its directory, and verify-clean then passes."""
+
+    def test_the_next_run_removes_a_container_left_in_removing_and_its_directory(self):
+        os.rmdir(os.path.join(self.runs, "session3"))
+        self.containers({
+            "c1": self.unit("killed01", "removing"),
+            "c2": self.unit("live0002", "running"),
+        })
+        r = self.sandbox("cmd_verify_clean")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("containers left: sceny-sandbox-killed01", r.stderr)
+        r = self.sandbox("clear_stale_runs")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.removed(), ["c1"], r.stderr)
+        self.assertIn("removed the containers of runs killed while podman removed them: c1", r.stderr)
+        self.assertEqual(os.listdir(self.runs), ["live0002"], "the killed run's directory goes, the running unit's stays")
+
+    def test_a_session_in_removing_is_not_a_runs_leftover(self):
+        self.containers({"c3": self.unit("session3", "removing", **{"org.sceny.sandbox.dev": "1"})})
+        r = self.sandbox("clear_stale_runs")
+        self.assertEqual(self.removed(), [], r.stderr)
+
+    def test_a_failed_rm_is_said_with_podmans_words(self):
+        self.containers({"c1": self.unit("killed01", "removing")})
+        r = self.sandbox("clear_stale_runs", FAKE_RM_FAILS="container is in a bad state")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("podman rm exited 1 on c1: Error: container is in a bad state", r.stderr)
+        self.assertIn("kept every run directory: podman could not say what its containers mount", r.stderr)
+        self.assertIn("killed01", os.listdir(self.runs))
 
 
 class DeadContainersAfterABoot(FakeStore):
@@ -1935,7 +2172,7 @@ class DevSessionsEndByTheWallClock(FakeStore):
 
 
 def sandbox_runroot(state=None):
-    env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": tempfile.gettempdir()}
+    env = {"SANDBOX_MACHINE_HOST": ALLOCATOR, "PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": tempfile.gettempdir()}
     if state is not None:
         env["SANDBOX_STATE"] = state
     r = subprocess.run(
@@ -2013,7 +2250,7 @@ class StoreCallsNameTheirTmpdir(unittest.TestCase):
 
 
 def sandbox_tmpdir(state=None):
-    env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": tempfile.gettempdir()}
+    env = {"SANDBOX_MACHINE_HOST": ALLOCATOR, "PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": tempfile.gettempdir()}
     if state is not None:
         env["SANDBOX_STATE"] = state
     r = subprocess.run(
@@ -2037,7 +2274,7 @@ class ThrowawayStoreVerifyClean(unittest.TestCase):
             capture_output=True,
             text=True,
             timeout=300,
-            env={"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": tempfile.gettempdir(), "SANDBOX_STATE": state},
+            env={"SANDBOX_MACHINE_HOST": ALLOCATOR, "PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": tempfile.gettempdir(), "SANDBOX_STATE": state},
         )
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("no container (running or stopped)", r.stdout + r.stderr)
@@ -2059,7 +2296,7 @@ class DevelopRunsGetDevelopsHarness(unittest.TestCase):
         self.tmp = tempfile.mkdtemp(prefix="sceny-sandbox-harness-")
         self.addCleanup(shutil.rmtree, self.tmp, True)
         self.state = os.path.join(self.tmp, "state")
-        self.env = {"PATH": path_with_slice_loaded(self.tmp), "HOME": self.tmp, "SANDBOX_STATE": self.state, **self.GIT_ENV}
+        self.env = {"SANDBOX_MACHINE_HOST": ALLOCATOR, "PATH": path_with_slice_loaded(self.tmp), "HOME": self.tmp, "SANDBOX_STATE": self.state, **self.GIT_ENV}
         self.repo = os.path.join(self.tmp, "repo")
         self.pc = os.path.join(self.state, "mirrors", "sceny__omarchy-paperclipai.git")
         self.mirror = os.path.join(self.state, "mirrors", "sceny__omarchy-devices.git")
@@ -2363,6 +2600,7 @@ class LiveDevSessionsAreNotLeftovers(unittest.TestCase):
             "cmd_verify_clean\n"
         )
         env = {
+            "SANDBOX_MACHINE_HOST": ALLOCATOR,
             "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
             "HOME": tempfile.gettempdir(),
             "SANDBOX_STATE": state,
@@ -2446,15 +2684,23 @@ class DevStopEndsOnlyTheNamedSession(unittest.TestCase):
             "    fi\n"
             '    [[ $RM_MODE == leaves ]] && return 0\n'
             '    grep -vx "${!#}" "$LISTED" >"$LISTED.new"; mv "$LISTED.new" "$LISTED" ;;\n'
+            '  inspect) echo "l-1796600000-0a1b2c" ;;\n'
             '  *) echo "$*" >>"$PM_LOG" ;;\n'
             "  esac\n"
             "}\n"
             f"cmd_dev {shlex.join(args)}\n"
         )
+        self.released = os.path.join(state, "released")
+        mh = os.path.join(state, "machine-host")
+        with open(mh, "w") as f:
+            f.write(f'#!/bin/sh\necho "$*" >>{self.released}\n')
+        os.chmod(mh, 0o755)
         env = {
+            "SANDBOX_MACHINE_HOST": ALLOCATOR,
             "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
             "HOME": tempfile.gettempdir(),
             "SANDBOX_STATE": state,
+            "SANDBOX_MACHINE_HOST": mh,
             "LISTED": listed,
             "RM_MODE": rm,
             "PM_LOG": log,
@@ -2465,6 +2711,22 @@ class DevStopEndsOnlyTheNamedSession(unittest.TestCase):
             with open(log) as f:
                 removed = f.read().splitlines()
         return r, removed
+
+    def releases(self):
+        if not os.path.exists(self.released):
+            return []
+        with open(self.released) as f:
+            return f.read().splitlines()
+
+    def test_the_sessions_lease_is_given_back_once_it_is_gone(self):
+        r, removed = self.stop([self.ONE, self.TWO], "--session", "0123abcd", "stop")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.releases(), ["lease release l-1796600000-0a1b2c"])
+
+    def test_a_session_that_stays_keeps_its_lease(self):
+        r, removed = self.stop([self.ONE], "--session", "0123abcd", "stop", rm="fails")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertEqual(self.releases(), [])
 
     def test_a_bare_stop_refuses_even_with_one_session(self):
         r, removed = self.stop([self.ONE], "stop")
@@ -2569,7 +2831,7 @@ class SliceAndRigs(unittest.TestCase):
         os.chmod(fake, 0o755)
 
     def base_env(self, **extra):
-        env = {"PATH": f"{self.bin}:/usr/bin:/bin", "HOME": self.tmp, "SB_UID": "4242", "SB_CGROUP": "sandbox.slice"}
+        env = {"SANDBOX_MACHINE_HOST": ALLOCATOR, "PATH": f"{self.bin}:/usr/bin:/bin", "HOME": self.tmp, "SB_UID": "4242", "SB_CGROUP": "sandbox.slice"}
         env.update(extra)
         return env
 
