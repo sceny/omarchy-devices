@@ -10,6 +10,13 @@ GitHub release with these notes.
 
 ### Highlights
 
+- **The widget loads with Qt 6.12**: v0.8.5 does not load there. Qt 6.12 shows a file only the types its folder's `qmldir` lists, and ours listed only the clipboard, so the bar widget and its panel did not load; every component is listed, and a test fails when one used by name is not ([#365](https://github.com/sceny/omarchy-devices/issues/365)).
+- **The panel loads on Omarchy 4.6.0**: Omarchy's new `WheelScroll` took the place of the panel's own, and the panel left the bar ([#648](https://github.com/sceny/omarchy-devices/issues/648)).
+- **Copy a sign-in code**: a notification carrying a one-time code has a *Copy* button (`y`) that puts the code in the clipboard. When Android 15 hides such a text message's notification (*Sensitive notification content hidden*), the code is read from the message itself ([#577](https://github.com/sceny/omarchy-devices/issues/577)). A date's year, as in *New sign-in on 10 Nov 2025*, is not taken for a code ([#580](https://github.com/sceny/omarchy-devices/issues/580), [#616](https://github.com/sceny/omarchy-devices/issues/616), [#620](https://github.com/sceny/omarchy-devices/issues/620), [#622](https://github.com/sceny/omarchy-devices/issues/622)). A Latvian or Lithuanian message that names its code *kods* or *kodas* offers it too ([#628](https://github.com/sceny/omarchy-devices/issues/628)).
+- **Wireless debugging back on from here after a restart**: when Android turns it off, *Turn it on from here* (and the problem's *Fix*) turns it on over a USB cable, or over the network when the phone still answers adb's port 5555 and trusts this computer; adb's own key check decides, and nothing is paired. On a network the phone never allowed it on, it says to allow it there; with nothing reaching the phone, to plug it in ([#590](https://github.com/sceny/omarchy-devices/issues/590)).
+- **Messages and Contacts land on what you opened**: a conversation or a contact opened from a notification, the bar or the other page is selected, brought into view and marked once. A conversation has a button to its contact's card (`c`) and a card one to their newest conversation (`m`); a card shows the three latest texts with that person ([#576](https://github.com/sceny/omarchy-devices/issues/576)).
+- **Back to the top in one press**: a long list scrolled away shows a floating button back to its start, or to the newest message in a conversation; it floats over the list and moves nothing ([#582](https://github.com/sceny/omarchy-devices/issues/582)).
+
 - **A stopped KDE Connect starts by itself**: on a computer that was set up before, opening the panel while KDE Connect is not running starts it, with no *Getting this computer ready* card. The first run keeps its card, and a start that fails shows it ([#456](https://github.com/sceny/omarchy-devices/issues/456)).
 - **A fix that needs nothing from you runs by itself**: a dead storage mount, notifications that stopped arriving, a lost link and a lost mesh address are put right when the panel sees them, with no *Fix* card, dot or count while it works; the card shows, once, only if the problem is still there afterwards. Anything that needs your password or a change on the phone stays a click ([#454](https://github.com/sceny/omarchy-devices/issues/454)).
 - **A dropped device comes back without opening the panel**: a paired device that stops answering is looked for in the background, after a short grace and then with a growing delay up to one search every ten minutes, so the bar shows it connected again without a click; opening the panel was the only thing that did it ([#438](https://github.com/sceny/omarchy-devices/issues/438)).
@@ -31,7 +38,6 @@ GitHub release with these notes.
 - **A feature's switch works while KDE Connect is away**: an away device's rows no longer show every feature as away with the switch gone. A feature you turned off shows as off, the switch of one that is on turns it off, and a missing permission is allowed over the screen link when it reaches the device ([#373](https://github.com/sceny/omarchy-devices/issues/373)).
 - **Dismissing the last notification no longer makes the section vanish**: the rows fade, the section folds closed, and only then is it gone, at the panel's own pace, as the Gallery does.
 - **The All apps tile is laid out in its place**: coming back to the main page, the tile first showed at the end of the first PINNED row and glided to its place once the apps arrived; it now glides only when a pin or an unpin of yours moves it ([#369](https://github.com/sceny/omarchy-devices/issues/369)).
-- **The widget loads with Qt 6.12**: Qt 6.12 shows a file only the types its folder's `qmldir` lists, and ours listed only the clipboard, so the bar widget and its panel did not load; every component is listed, and a test fails when one used by name is not ([#365](https://github.com/sceny/omarchy-devices/issues/365)).
 - **Saving a nickname with Enter keeps the keys working**: the field is left before the row is rebuilt by the new name, so the page no longer logs an error and stops answering its keys ([#214](https://github.com/sceny/omarchy-devices/issues/214)).
 - **Notification access reads as allowed right after the grant**: Android lists the listener a moment after it is enabled, so the grant is read back a few times before it is called not allowed ([#188](https://github.com/sceny/omarchy-devices/issues/188)).
 - **A closed screen leaves no log behind**: closing a screen with no watcher running left its filtered scrcpy log in the runtime folder; the close now removes it ([#292](https://github.com/sceny/omarchy-devices/issues/292)).
@@ -188,17 +194,10 @@ GitHub release with these notes.
 - **A call's audio follows your click**: *Audio here* and keeping the audio on the phone are decided by your own click, and the click that brings a call's audio here is armed as soon as it is made, so a quiet stretch of the call cannot drop it ([#471](https://github.com/sceny/omarchy-devices/pull/471), [#472](https://github.com/sceny/omarchy-devices/pull/472)).
 - **A quiet start**: the background watcher no longer prints a deprecation warning to the panel's error line at every start ([#474](https://github.com/sceny/omarchy-devices/pull/474)).
 
-### Screen and apps
-
-- **Wireless debugging back on from here after a restart**: when Android turns it off, *Turn it on from here* (and the problem's *Fix*) turns it on over a USB cable, or over the network when the phone still answers adb's port 5555 and trusts this computer; adb's own key check decides, and nothing is paired. On a network the phone never allowed it on, it says to allow it there; with nothing reaching the phone, to plug it in ([#590](https://github.com/sceny/omarchy-devices/issues/590)).
-
-### Notifications
-
-- **Copy a sign-in code**: a notification carrying a one-time code has a *Copy* button (`y`) that puts the code in the clipboard. When Android 15 hides such a text message's notification (*Sensitive notification content hidden*), the code is read from the message itself ([#577](https://github.com/sceny/omarchy-devices/issues/577)). A date's year, as in *New sign-in on 10 Nov 2025*, is not taken for a code ([#580](https://github.com/sceny/omarchy-devices/issues/580)). A Latvian or Lithuanian message that names its code *kods* or *kodas* offers it too ([#628](https://github.com/sceny/omarchy-devices/issues/628)).
-
 ### Fixes
 
-- **The panel loads on Omarchy 4.6.0**: Omarchy's new `WheelScroll` took the place of the panel's own, and the panel left the bar ([#648](https://github.com/sceny/omarchy-devices/issues/648)).
+- **Notifications that stop arriving get one more step before a restart**: when listening again does not bring them back, KDE Connect's app on the phone is started again over the screen link, on a click, before *Restart the device* is asked ([#559](https://github.com/sceny/omarchy-devices/issues/559)).
+- **A dead storage mount is cleared when it is mounted again**: the gallery's own fix unmounts a mount that no longer answers and reports success only when the storage answers again; otherwise the problem card shows ([#638](https://github.com/sceny/omarchy-devices/issues/638)).
 - **A closed panel costs nothing**: the keyboard cursor, the placeholders and the waiting rings stopped animating only when hidden on the page, so behind a closed panel they ran every frame and kept the shell busy; they stop once the panel has closed ([#649](https://github.com/sceny/omarchy-devices/issues/649)).
 - **The shell's own clipboard stall is gone with Qt 6.12.1**: Qt 6.12.1 no longer makes the shell read every new clipboard while a panel has the keyboard (omacom/omarchy#8753); measured with a clipboard owner that never finishes, the shell keeps answering on 6.12.1 and stops on 6.12.0, with the Devices panel or Omarchy's own open. The architecture record and the contributor rules say so; the plugin's own clipboard rules stay as they are.
 - **A gallery file never hangs on a storage that stops answering**: opening, copying or saving a file from the phone gives up with *The device's storage does not answer* once the copy has moved nothing for 20 seconds, instead of leaving its ring spinning ([#536](https://github.com/sceny/omarchy-devices/issues/536)).
@@ -326,6 +325,52 @@ GitHub release with these notes.
 - [#478](https://github.com/sceny/omarchy-devices/issues/478) Gallery: a mount that is reported up but cannot be read is retried every 20 s
 - [#479](https://github.com/sceny/omarchy-devices/issues/479) Panel: binding loop on setupById at startup
 - [#483](https://github.com/sceny/omarchy-devices/issues/483) public-text: a red run on develop reaches nobody ([#485](https://github.com/sceny/omarchy-devices/pull/485))
+- [#281](https://github.com/sceny/omarchy-devices/issues/281) Rig: gaps hit in three regressions (screen checks without sound, cold phone pair, upgrade)
+- [#300](https://github.com/sceny/omarchy-devices/issues/300) Release regression as one committed command that writes the record (dev/regression) ([#453](https://github.com/sceny/omarchy-devices/pull/453), [#464](https://github.com/sceny/omarchy-devices/pull/464))
+- [#431](https://github.com/sceny/omarchy-devices/issues/431) Sandbox: a moved store's runroot is on disk, not tmpfs; check podman's reboot detection
+- [#448](https://github.com/sceny/omarchy-devices/issues/448) Messages: the reply field's lines move ahead of its growing box
+- [#458](https://github.com/sceny/omarchy-devices/issues/458) Sandbox: a run killed before its cleanup leaves its exited container in the store
+- [#465](https://github.com/sceny/omarchy-devices/issues/465) Sandbox: the develop-image guard can read an empty origin/develop and refuse a valid run
+- [#470](https://github.com/sceny/omarchy-devices/issues/470) Find in contacts app: keep the contact's name off the launcher's command line
+- [#489](https://github.com/sceny/omarchy-devices/issues/489) public-text check: a push that creates a branch reports 'could not read the pull request'
+- [#512](https://github.com/sceny/omarchy-devices/issues/512) AGENTS.md: record the exception to 'A device is here by any gateway' (adb matching)
+- [#514](https://github.com/sceny/omarchy-devices/issues/514) Bridge: the photos mount test hangs on a mount that stops answering
+- [#518](https://github.com/sceny/omarchy-devices/issues/518) Test: test_an_oversized_conversation_is_cut holds about 1.6 GB
+- [#527](https://github.com/sceny/omarchy-devices/issues/527) Sandbox tests that call run need a systemctl stub: unit-bridge fails inside dev/sandbox
+- [#535](https://github.com/sceny/omarchy-devices/issues/535) Rig: no verb to leave `dev/rig cold`
+- [#536](https://github.com/sceny/omarchy-devices/issues/536) Bridge: the copy of a gallery or received file reads the device's mount in the bridge's own process
+- [#537](https://github.com/sceny/omarchy-devices/issues/537) Changelog 1.0.0: Upgrading says USB is matched only by serial; the bridge still falls back to the device name
+- [#555](https://github.com/sceny/omarchy-devices/issues/555) Menu: the Screen and apps label starts about 3 px right of the others
+- [#556](https://github.com/sceny/omarchy-devices/issues/556) Sandbox: the devices image key reads the local origin/develop without fetching it
+- [#557](https://github.com/sceny/omarchy-devices/issues/557) public-text: the develop push read can outrun its 5-minute timeout after a busy window
+- [#559](https://github.com/sceny/omarchy-devices/issues/559) Notifications: restart KDE Connect's app on the device when listening again does not bring them back
+- [#561](https://github.com/sceny/omarchy-devices/issues/561) Docs: What it cannot do is past the page's word budget
+- [#562](https://github.com/sceny/omarchy-devices/issues/562) Tests: list the installed Omarchy's new text-input types in KNOWN_WRAPPERS
+- [#563](https://github.com/sceny/omarchy-devices/issues/563) public-text: the stated-gap label is undocumented, and its bold form fails
+- [#566](https://github.com/sceny/omarchy-devices/issues/566) public-text: the stated-gap label fails when its colon is outside the bold
+- [#571](https://github.com/sceny/omarchy-devices/issues/571) dev/sandbox: a develop run compares its image with a local origin/develop it does not fetch
+- [#574](https://github.com/sceny/omarchy-devices/issues/574) ADR 001: Omarchy's Qt is 6.12, not 6.11.2
+- [#576](https://github.com/sceny/omarchy-devices/issues/576) Messages and Contacts: land on what was opened, highlight it, link the two, and show a contact's recent messages
+- [#577](https://github.com/sceny/omarchy-devices/issues/577) Notifications: a Copy code button on a notification carrying a one-time code
+- [#580](https://github.com/sceny/omarchy-devices/issues/580) Copy code: a year in a sign-in notice shows as a code
+- [#582](https://github.com/sceny/omarchy-devices/issues/582) Lists: a floating button back to the top (or the newest message) when scrolled away
+- [#590](https://github.com/sceny/omarchy-devices/issues/590) Screen: when Wireless debugging is off, turn it back on through an adb connection already open (TCP 5555)
+- [#599](https://github.com/sceny/omarchy-devices/issues/599) AGENTS.md: adb's USB match by name is missing from the gateway exception
+- [#601](https://github.com/sceny/omarchy-devices/issues/601) Rig: cold end with no pid from the bus leaves the rig half warm
+- [#607](https://github.com/sceny/omarchy-devices/issues/607) Rig: a binding loop our panel causes in an Omarchy component is not counted
+- [#616](https://github.com/sceny/omarchy-devices/issues/616) Copy code: a year written before a month name shows as a code
+- [#620](https://github.com/sceny/omarchy-devices/issues/620) Copy code: a code from 1900 to 2099 followed by a word and a number is read as a date
+- [#622](https://github.com/sceny/omarchy-devices/issues/622) Copy code: a Latvian year-first date (2025. gada 10. novembris) gives the year as a code
+- [#627](https://github.com/sceny/omarchy-devices/issues/627) dev start --wait queues for a slot instead of failing at once
+- [#628](https://github.com/sceny/omarchy-devices/issues/628) Copy code: Latvian kods and Lithuanian kodas are not code words
+- [#632](https://github.com/sceny/omarchy-devices/issues/632) Docs: the shell's own clipboard read is gone on Qt 6.12.1 (ADR 001, AGENTS.md)
+- [#633](https://github.com/sceny/omarchy-devices/issues/633) clip-check: four mouse gestures miss their targets on develop (MISSED)
+- [#635](https://github.com/sceny/omarchy-devices/issues/635) clip-check: answer-time FAILs on Qt 6.12.1 (1.6–1.7 s against the 1.5 s bound)
+- [#638](https://github.com/sceny/omarchy-devices/issues/638) Gallery: remount reports success but leaves a dead sshfs mount in place
+- [#644](https://github.com/sceny/omarchy-devices/issues/644) CI: review-on-head's push run stays red after the review, and blocks the merge
+- [#648](https://github.com/sceny/omarchy-devices/issues/648) The panel does not load on Omarchy 4.6.0: its WheelScroll is shadowed by Omarchy's
+- [#649](https://github.com/sceny/omarchy-devices/issues/649) A closed panel keeps animations running every frame
+- [#664](https://github.com/sceny/omarchy-devices/issues/664) Release hold: an urgent fix's back-merge that conflicts has no path while a hold is set
 
 ### Pull requests without an issue
 
@@ -403,6 +448,58 @@ GitHub release with these notes.
 - [#477](https://github.com/sceny/omarchy-devices/pull/477) Public-text check reads titles, commit messages and develop pushes
 - [#508](https://github.com/sceny/omarchy-devices/pull/508) Tests: DevelopNotice cannot reach the real gh
 - [#510](https://github.com/sceny/omarchy-devices/pull/510) Public-text check: a CI run log names the rule, not the matched text
+- [#270](https://github.com/sceny/omarchy-devices/pull/270) CI: the release brings develop level with a public-text status on the commit
+- [#466](https://github.com/sceny/omarchy-devices/pull/466) Release 1.0.0 (CHANGELOG, version)
+- [#513](https://github.com/sceny/omarchy-devices/pull/513) CHANGELOG 1.0.0: add the changes merged since the notes were written
+- [#516](https://github.com/sceny/omarchy-devices/pull/516) README: link to Sceny and Learning Sceny
+- [#517](https://github.com/sceny/omarchy-devices/pull/517) Test: the bomb PNG no longer builds a 2.7 GB buffer
+- [#522](https://github.com/sceny/omarchy-devices/pull/522) Sandbox: share the run's limit across steps and units
+- [#523](https://github.com/sceny/omarchy-devices/pull/523) Sandbox: place every container in sandbox.slice
+- [#525](https://github.com/sceny/omarchy-devices/pull/525) dev/sandbox: run every sandbox container in sandbox.slice
+- [#526](https://github.com/sceny/omarchy-devices/pull/526) Sandbox: document the sandbox.slice unit and test its refusal
+- [#532](https://github.com/sceny/omarchy-devices/pull/532) dev/sandbox: clear a run's directory only when no container mounts it
+- [#533](https://github.com/sceny/omarchy-devices/pull/533) Releasing: a chain step waits on another agent's active task
+- [#539](https://github.com/sceny/omarchy-devices/pull/539) Tests: DevelopNotice builds the step's environment from nothing
+- [#540](https://github.com/sceny/omarchy-devices/pull/540) Fail a pull request into develop with no review on its head
+- [#542](https://github.com/sceny/omarchy-devices/pull/542) dev/sandbox: a develop run builds its image again when develop's dev/ changes
+- [#545](https://github.com/sceny/omarchy-devices/pull/545) public-text: a stated gap passes the not-checked rule
+- [#546](https://github.com/sceny/omarchy-devices/pull/546) AGENTS: a review is posted as a pull-request review
+- [#547](https://github.com/sceny/omarchy-devices/pull/547) A push to develop fails only for the pull requests it merged
+- [#549](https://github.com/sceny/omarchy-devices/pull/549) README: the Learning Sceny beta line near the top
+- [#552](https://github.com/sceny/omarchy-devices/pull/552) Sandbox: Omarchy 4.5.0-3, the current release
+- [#553](https://github.com/sceny/omarchy-devices/pull/553) Release and marketplace check: X.Y.Z version, install without scripts
+- [#554](https://github.com/sceny/omarchy-devices/pull/554) Limits: over Wi-Fi, the screen and apps need the phone connected
+- [#568](https://github.com/sceny/omarchy-devices/pull/568) public-text: a stated gap behind repeated or nested markers passes
+- [#570](https://github.com/sceny/omarchy-devices/pull/570) public-text: read HTML comments, catch tallies and our own machine, quote only in body and commits, review-note open items
+- [#572](https://github.com/sceny/omarchy-devices/pull/572) public-text: one checker for both repositories, and a check that fails when they drift
+- [#573](https://github.com/sceny/omarchy-devices/pull/573) dev/sandbox: a run from a checkout behind GitHub's develop stops, and summary.json names its harness
+- [#584](https://github.com/sceny/omarchy-devices/pull/584) dev/sandbox: a killed build's directory and working containers are removed
+- [#585](https://github.com/sceny/omarchy-devices/pull/585) dev/sandbox verify-clean: the clear-builds hint names only a build's working containers
+- [#586](https://github.com/sceny/omarchy-devices/pull/586) dev/sandbox: dev stop fails when the container is still listed after rm
+- [#587](https://github.com/sceny/omarchy-devices/pull/587) Releasing: the owner's folder leaves a release candidate by a back date
+- [#589](https://github.com/sceny/omarchy-devices/pull/589) release-prepare: a version develop names but never tagged is re-cut
+- [#591](https://github.com/sceny/omarchy-devices/pull/591) dev/sandbox: every store call names its own --tmpdir
+- [#600](https://github.com/sceny/omarchy-devices/pull/600) AGENTS: a folder skipped over 24 hours is reported to the plugin line
+- [#603](https://github.com/sceny/omarchy-devices/pull/603) Rig: the selftest's reap sees only its own scope, and a lost keeper is named
+- [#605](https://github.com/sceny/omarchy-devices/pull/605) dev/sandbox: dev status prints the start and end in UTC
+- [#606](https://github.com/sceny/omarchy-devices/pull/606) Rig: a binding loop counts only at the plugin's own files
+- [#611](https://github.com/sceny/omarchy-devices/pull/611) Public text: a test count written as a verdict fails the check
+- [#613](https://github.com/sceny/omarchy-devices/pull/613) dev/sandbox: a dev session ends at its TTL in wall-clock time
+- [#614](https://github.com/sceny/omarchy-devices/pull/614) Claude Code: deny podman system reset to the agents' Bash tool
+- [#624](https://github.com/sceny/omarchy-devices/pull/624) develop-notice: a push run that ran out of time says so
+- [#625](https://github.com/sceny/omarchy-devices/pull/625) public-text: read issues and their comments; catch "N checks of M"
+- [#626](https://github.com/sceny/omarchy-devices/pull/626) develop-notice: assign a merge-queue push's notice to the pull request's author
+- [#631](https://github.com/sceny/omarchy-devices/pull/631) Sandbox: a run can carry the release an upgrade starts from (--base)
+- [#640](https://github.com/sceny/omarchy-devices/pull/640) README: the Moreably Learn beta line in place of Learning Sceny
+- [#642](https://github.com/sceny/omarchy-devices/pull/642) Sandbox: pin Omarchy 4.6.0-1, Hyprland 0.57.2-12, Quickshell -15
+- [#643](https://github.com/sceny/omarchy-devices/pull/643) Sandbox: no file capabilities in the images (labwc's cap_sys_nice=ep failed its exec)
+- [#646](https://github.com/sceny/omarchy-devices/pull/646) Sandbox: a gha-runners profile, so the rig runs jca.gha-runners with its stand-in CLI
+- [#647](https://github.com/sceny/omarchy-devices/pull/647) Rig: take the phone's APK from the sandbox image's cache, so `rig up` needs no network
+- [#650](https://github.com/sceny/omarchy-devices/pull/650) Add the release hold on develop: dev/release-hold
+- [#651](https://github.com/sceny/omarchy-devices/pull/651) Sandbox: `dev rig up` in a session gets --owner none, so the rig is not reaped at once
+- [#657](https://github.com/sceny/omarchy-devices/pull/657) Release hold: fix takes the reviewed head, docs cover both merges
+- [#661](https://github.com/sceny/omarchy-devices/pull/661) Docs: say an urgent fix does not use the release hold
+- [#662](https://github.com/sceny/omarchy-devices/pull/662) Release hold: fix reads the merge queue before it lifts the lock
 
 ### Upgrading
 
