@@ -521,7 +521,7 @@ clear_build_containers() {
   local ids
   build_running && return 1
   ids=$(pm ps -a --external --format '{{.ID}} {{.Status}}' 2>/dev/null | awk '$2 == "Storage" { print $1 }')
-  [[ -z $ids ]] || pm rm -f $ids >/dev/null 2>&1
+  [[ -z $ids ]] || RM_ARGS="-f" rm_containers $ids
 }
 clear_stale_builds() {
   local dirs
@@ -699,7 +699,7 @@ SB_RUN_REPO=""
 SB_RUN_IMAGE=""
 
 run_cleanup() {
-  [[ -n $SB_RUN_NAME ]] && pm rm -f -v -t 0 "$SB_RUN_NAME" >/dev/null 2>&1
+  [[ -n $SB_RUN_NAME ]] && rm_containers "$SB_RUN_NAME"
   if [[ -n $SB_RUN_DIR && $SB_RUN_DIR == "$SB_STATE"/runs/* ]]; then
     rm -rf -- "$SB_RUN_DIR"
   fi
@@ -734,7 +734,19 @@ clear_dead_containers() {
   done < <(pm inspect --format '{{.Id}} {{.State.ConmonPid}} {{.State.StartedAt.Unix}}' $ids 2>/dev/null)
   ((${#dead[@]} > 0)) || return 0
   warn "removed containers listed as running that died with an earlier boot: $(printf '%.12s ' "${dead[@]}")"
-  pm rm -f -v -t 0 "${dead[@]}" >/dev/null 2>&1
+  rm_containers "${dead[@]}"
+}
+
+# podman rm, its failure said rather than swallowed: a leftover it could not
+# remove is named with podman's own words, so the next run does not repeat a
+# silent failure. Returns rm's status. RM_ARGS replaces rm's options (a build's
+# working containers take `-f` alone).
+rm_containers() { # <id or name...>
+  local out rc=0
+  # shellcheck disable=SC2086 # RM_ARGS is a list of options
+  out=$(pm rm ${RM_ARGS:--f -v -t 0} "$@" 2>&1) || rc=$?
+  ((rc == 0)) || warn "podman rm exited $rc on $*: $(tail -n 1 <<<"$out")"
+  return $rc
 }
 
 # A run killed by a signal its traps do not catch never reaches run_cleanup: its
@@ -742,25 +754,40 @@ clear_dead_containers() {
 # removes it only after reading its exit code and OOM flag, which --rm would
 # lose). The caller holds the store lock, so no run of this script is between
 # its unit's exit and that read: an exited container of a run (labelled
-# SB_LABEL, not a dev session) is removed. A run holds the store lock to its end, but
+# SB_LABEL, not a dev session) is removed. So is one in `removing`: a run killed
+# while its own `podman rm` ran (its trap's cleanup) leaves the container listed
+# with its storage already gone, which no inspect can read and only rm ends.
+# A run holds the store lock to its end, but
 # a run from another checkout of this script may not, so a directory is removed
-# only when no container left mounts it. If podman cannot list them, nothing is
-# removed.
+# only when no container left mounts it. If podman cannot list them, or cannot
+# say what one mounts, nothing is removed, and the warning says which.
 clear_stale_runs() {
-  local dir src ids mounts used exited sessions
+  local dir src ids mounts used exited removing sessions
   clear_dead_containers
   if exited=$(pm ps -aq --filter "label=$SB_LABEL" --filter status=exited) &&
+    removing=$(pm ps -aq --filter "label=$SB_LABEL" --filter status=removing) &&
     sessions=$(pm ps -aq --filter "label=$SB_DEV_LABEL"); then
     exited=$(grep -vxFf <(printf '%s\n' "$sessions") <<<"$exited")
+    removing=$(grep -vxFf <(printf '%s\n' "$sessions") <<<"$removing")
     if [[ -n $exited ]]; then
       warn "removed the exited containers of runs that did not finish: $(tr '\n' ' ' <<<"$exited")"
-      pm rm -f -v -t 0 $exited >/dev/null 2>&1
+      rm_containers $exited
+    fi
+    if [[ -n $removing ]]; then
+      warn "removed the containers of runs killed while podman removed them: $(tr '\n' ' ' <<<"$removing")"
+      rm_containers $removing
     fi
   fi
-  ids=$(pm ps -aq) || return 0
+  if ! ids=$(pm ps -aq); then
+    warn "kept every run directory: podman could not list the containers"
+    return 0
+  fi
   mounts=""
   if [[ -n $ids ]]; then
-    mounts=$(pm inspect --format '{{range .Mounts}}{{.Source}}{{"\n"}}{{end}}' $ids) || return 0
+    if ! mounts=$(pm inspect --format '{{range .Mounts}}{{.Source}}{{"\n"}}{{end}}' $ids 2>&1); then
+      warn "kept every run directory: podman could not say what its containers mount: $(tail -n 1 <<<"$mounts")"
+      return 0
+    fi
   fi
   for dir in "$SB_STATE"/runs/*; do
     [[ -e $dir ]] || continue
@@ -866,7 +893,7 @@ run_unit() {
   local info oom exit_code
   info=$(pm inspect --format '{{.State.OOMKilled}} {{.State.ExitCode}}' "$SB_RUN_NAME" 2>/dev/null || echo "unknown unknown")
   read -r oom exit_code <<<"$info"
-  pm rm -f -v -t 0 "$SB_RUN_NAME" >/dev/null 2>&1
+  rm_containers "$SB_RUN_NAME"
   SB_RUN_NAME=""
 
   UNIT_SECONDS=$((SECONDS - started))
@@ -949,7 +976,7 @@ reencode_pngs() { # <unit> <out> [dest dir, default <out>/<unit>] [seconds, defa
     bind_when_running "$bind" "$SB_RUN_NAME" "$reencode_pid" 8>&- 9>&- &
     wait $reencode_pid
   )
-  pm rm -f -v -t 0 "$SB_RUN_NAME" >/dev/null 2>&1
+  rm_containers "$SB_RUN_NAME"
   SB_RUN_NAME=""
   lease_give "$lease"
   read_result "$tarfile" "$dest" "$out" "$unit" --only-png --expect "$png" >/dev/null || rc=$?
@@ -1678,7 +1705,7 @@ dev_assemble() {
     bind_when_running "$bind" "$SB_RUN_NAME" "$assemble_pid" 8>&- 9>&- &
     wait $assemble_pid
   )
-  pm rm -f -v -t 0 "$SB_RUN_NAME" >/dev/null 2>&1
+  rm_containers "$SB_RUN_NAME"
   SB_RUN_NAME=""
   lease_give "$lease"
   mkdir -p "$out/recordings"
@@ -1816,7 +1843,7 @@ cmd_verify_clean() {
   [[ -z $kept ]] || step "not counted, live dev sessions of their owners: $kept"
   containers=$(pm ps -a --format '{{.Names}}' 2>/dev/null | grep -vxFf <(dev_names))
   if [[ -n $containers ]]; then
-    fail "containers left: $(echo "$containers" | tr '\n' ' ')(a killed run's, or one a reboot left listed as running: the next dev/sandbox run removes them)"
+    fail "containers left: $(echo "$containers" | tr '\n' ' ')(a killed run's, one left in removing, or one a reboot left listed as running: the next dev/sandbox run removes them)"
     bad=1
   else ok "no container (running or stopped)"; fi
   # --external lists podman's own containers too: only a "Storage" one is a

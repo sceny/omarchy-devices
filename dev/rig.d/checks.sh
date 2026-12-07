@@ -106,12 +106,25 @@ rig_assert_eventually() {
   # rig_assert_eventually <name> <seconds> <message> <command...>
   # For conditions the shell reaches asynchronously. `omarchy plugin add`
   # returns as soon as it has asked the shell to rescan, so "the shell lists
-  # it" is true a moment later, not immediately.
+  # it" is true a moment later, not immediately. $RIG_EVIDENCE/<name>.log
+  # holds each answer that differs from the one before it, with its second,
+  # so a failure shows what the condition answered and when; a failure adds
+  # the tail of the shell's log.
   local name=$1 budget=$2 message=$3
   shift 3
+  local log="$RIG_EVIDENCE/$name.log" start=$SECONDS out last="" status attempt=0
   local deadline=$((SECONDS + budget))
+  printf '$ %s\n---\n' "$*" >"$log"
   while ((SECONDS < deadline)); do
-    if "$@" >/dev/null 2>&1; then
+    attempt=$((attempt + 1))
+    status=0
+    out=$("$@" 2>&1) || status=$?
+    if [[ "$status $out" != "$last" ]]; then
+      printf '[%ss, attempt %s] exit=%s\n%s\n' "$((SECONDS - start))" "$attempt" "$status" "$out" >>"$log"
+      last="$status $out"
+    fi
+    if ((status == 0)); then
+      printf -- '---\npass after %s attempt(s)\n' "$attempt" >>"$log"
       rig_ok "$name"
       RIG_CHECK_PASS=$((RIG_CHECK_PASS + 1))
       RIG_CHECK_NAMES+=("$name")
@@ -120,7 +133,12 @@ rig_assert_eventually() {
     fi
     sleep 0.5
   done
-  rig_fail "$name — $message (still false after ${budget}s)"
+  {
+    printf -- '---\nstill false after %ss, %s attempt(s)\n' "$budget" "$attempt"
+    printf -- '--- the shell log, last 200 lines\n'
+    tail -n 200 "$RIG_LOGS/shell.log" 2>/dev/null || printf '(no shell log)\n'
+  } >>"$log"
+  rig_fail "$name — $message (still false after ${budget}s) — see $log"
   RIG_CHECK_FAIL=$((RIG_CHECK_FAIL + 1))
   RIG_CHECK_NAMES+=("$name")
   RIG_CHECK_RESULTS+=("FAIL $message")
@@ -128,6 +146,30 @@ rig_assert_eventually() {
 }
 
 # ------------------------------------------------------------- the checks ----
+
+rig_check_all() {
+  # Every check, in order, on the package built from the tree as it is now:
+  # `dev/sandbox dev sync` changes the tree and nothing else, so a package left
+  # by the last `up` or `sync` would be an older tree's.
+  rig_say "Package"
+  rig_build_package_repo
+  rig_plugin_installed && omarchy plugin remove "$RIG_PLUGIN_ID" --yes >/dev/null 2>&1
+  rig_check_host_untouched
+  rig_check_lease
+  rig_check_shell_services_off
+  rig_check_manifest
+  rig_check_cold_install
+  rig_check_enable
+  rig_check_devices
+  rig_check_screenshot
+  rig_check_hidden
+  rig_check_repeat_install
+  rig_check_disable
+  rig_check_remove
+  rig_check_shell_services_off
+  rig_check_host_untouched
+  rig_check_hidden
+}
 
 rig_check_manifest() {
   rig_say "Manifest"
@@ -337,6 +379,10 @@ rig_check_devices() {
   rig_bridge_ns screen-close "$(rig_phone_id)" >/dev/null 2>&1
   rig_assert_eventually devices-screen-closed 30 "the scrcpy window is still open after close" \
     rig_screen_window_gone
+  # The panel's adb QR pairing with the code on stdin (#284): a wrong code is
+  # refused, so a pairing that completes is the QR's code reaching adb pair.
+  rig_record devices-adb-pair-wrong-code-refused 0 rig_adb_qr_pair wrongcode
+  rig_record devices-adb-pair-qr 0 rig_adb_qr_pair
   rig_assert devices-host-phone-untouched "the owner's kdeconnectd, adb or emulator changed" \
     rig_phone_host_unchanged "$RIG_EVIDENCE/host-phone-before.txt"
 }

@@ -89,6 +89,11 @@ Clipboard.copyText(text: string, done?: function) -> bool  // started
     // stdinEnabled closed after the write. One in-flight copy at a time;
     // `done` is called when it ended.
 
+Clipboard.copySecret(text: string, done?: function) -> bool  // started
+    // same, ["wl-copy", "--sensitive"], for a secret the user did not write
+    // (Copy code's sign-in code): the password manager's hint, so a
+    // clipboard history does not keep it.
+
 Clipboard.copyPrimary(text: string, done?: function) -> bool  // started
     // same, ["wl-copy", "--primary"], for a middle-click-paste target we
     // chose to offer (today: none; reserved so a future need has a home).

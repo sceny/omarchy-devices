@@ -920,6 +920,23 @@ def paste_tools(path):
     return [line_of(text, m.start()) for m in NO_PASTE_TOOLS.finditer(text)]
 
 
+def code_copies_not_sensitive(path):
+    """Lines of a function that reads a sign-in code (`noteCode`,
+    `notificationCode`) and copies through any Clipboard call but copySecret."""
+    text = strip_comments(read(path))
+    found = []
+    for m in re.finditer(r"\bfunction\s+\w+\s*\([^)]*\)\s*\{", text):
+        depth, i = 1, m.end()
+        while depth and i < len(text):
+            depth += {"{": 1, "}": -1}.get(text[i], 0)
+            i += 1
+        body = text[m.end():i]
+        if not re.search(r"\b(?:noteCode|notificationCode)\(", body):
+            continue
+        found += [line_of(text, m.end() + c.start()) for c in re.finditer(r"\bClipboard\.(?!copySecret\b)copy\w*\(", body)]
+    return found
+
+
 class ClipboardOnlyOnPaste(unittest.TestCase):
     def test_no_type_that_reads_the_clipboard_by_itself(self):
         found = [u for f in qml_files() for u in text_input_uses(f)]
@@ -977,6 +994,18 @@ class ClipboardOnlyOnPaste(unittest.TestCase):
         self.assertRegex(text, r"\bwrite\(")
         self.assertEqual(violations(path), [])
 
+    def test_a_sign_in_code_is_copied_as_sensitive(self):
+        # Omarchy's clipboard history keeps every copy on disk unless its
+        # offer carries the password manager's hint, which only
+        # `wl-copy --sensitive` sets: a code copy goes through copySecret.
+        door = strip_comments(read(os.path.join(ROOT, "Clipboard.qml")))
+        self.assertRegex(door, r'function copySecret\(text, done\) \{\s*return _copy\("sensitive", ')
+        self.assertRegex(door, r'kind === "sensitive" \? \["wl-copy", "--sensitive"\]')
+        found = ["%s:%d" % (os.path.basename(f), n) for f in qml_files() for n in code_copies_not_sensitive(f)]
+        self.assertEqual(found, [], "a sign-in code goes through Clipboard.copySecret")
+        self.assertTrue(re.search(r"Clipboard\.copySecret\(code\b", strip_comments(read(os.path.join(ROOT, "Panel.qml")))),
+                        "Copy code copies through copySecret")
+
     def test_the_check_finds_them(self):
         with tempfile.TemporaryDirectory() as d:
             def write(name, text):
@@ -991,6 +1020,10 @@ class ClipboardOnlyOnPaste(unittest.TestCase):
             self.assertEqual(clipboard_reads(write("C.qml", "Item { // clipboardText\n }\n")), [])
             self.assertEqual(paste_tools(write("D.qml", 'Process { command: ["wl-paste"] }\n// cliphist\n')), [1])
             self.assertEqual(paste_tools(write("tool", "subprocess.run(['cliphist', 'list'])\n# wl-paste\n")), [1])
+            plain = write("G.qml", 'Item {\n  function copyCode(n) {\n    var code = noteCode(n)\n    Clipboard.copyText(code)\n  }\n}\n')
+            self.assertEqual(code_copies_not_sensitive(plain), [4])
+            secret = write("H.qml", 'Item { function copyCode(n) { Clipboard.copySecret(noteCode(n)) } }\n')
+            self.assertEqual(code_copies_not_sensitive(secret), [])
             self.assertEqual(copy_tools(write("E.qml", 'Process { command: ["wl-copy", note] }\n// wl-copy\n')), [1])
             private = write("F.qml", 'Item { function copy(note) { Quickshell.execDetached(["wl-copy", note]) } }\n')
             self.assertEqual(len(violations(private)), 1, violations(private))

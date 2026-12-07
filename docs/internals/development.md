@@ -195,7 +195,10 @@ dev/sandbox verify-clean                           # nothing left behind
   both. A container a reboot left listed as running (podman misses the reboot
   when the store's tmpdir outlived it) goes the same way, and holds no rig
   slot meanwhile: one that started before this boot with no conmon carrying
-  its id.
+  its id. So does a container a run left in `removing` (killed while its own
+  `podman rm` ran: the storage is gone, the record stays). A `podman rm` that
+  fails, or a container podman cannot inspect, is named in a warning; the run
+  directories are then kept, never removed blind.
 - **Read the results as data.** `summary.json`, `results.tsv`, `logs/` and
   `screenshots/` in the output directory; judge the screenshots as in
   [Screenshots](screenshots.md). Do not run anything from that directory.
@@ -364,12 +367,12 @@ dev/rig sync                # install the working tree as the plugin
 dev/rig upgrade             # upgrade it to the working tree as `omarchy plugin update` does (shell.json kept)
 dev/rig ipc status          # the panel's IPC, as in the next section
 dev/rig screenshot x.png    # the nested shell, hidden or not
-dev/rig phone status        # battery N, notify T X, sms 555... X, call 555..., hangup N, shot, pair
+dev/rig phone status        # battery N, notify T X, sms 555... X, call 555..., hangup N, shot, pair, adb-pair
 dev/rig restart-shell       # after a change to Panel.qml, Model.js and the like
 dev/loaded-code DIR         # does the running shell run DIR's files? (IPC functions; exit 1: restart it)
 dev/rig check               # every check against the running rig (the phone's battery, a notification,
                             # a call, the demo conversation opening and the panel opening after a restart, each with no binding loop in the log, the screen link
-                            # and its window, the host left untouched; it checks the code the shell has loaded)
+                            # and its window, adb's QR pairing with the code on stdin, the host left untouched; it checks the code the shell has loaded)
 dev/rig ci                  # up, check, down in one command
 dev/rig ps | reap | verify-clean | logs <name> | exec -- <cmd> | selftest
 ```
@@ -393,7 +396,19 @@ dev/rig phone battery 20          # the phone's battery level
 dev/rig phone notify Calendar "Team sync at 3 pm"
 dev/rig phone sms 5550100 "Lunch at noon?"   # an incoming text (the emulator cannot send one out)
 dev/rig phone call 5550100        # ring; hangup 0 ends it
+dev/rig phone adb-pair            # the panel's adb QR pairing, once (a code as argument: the phone takes that one, and it must fail)
 ```
+
+`phone adb-pair` runs `kdeconnect-bridge screen-pair` against the emulator.
+The phone's camera is played by reading the payload the bridge hands to
+`qrencode` and giving it to Android's `IAdbManager.enablePairingByQrCode`,
+the call Settings makes after a scan; the phone's mDNS, which stays inside
+the emulator's NAT, by an `avahi-browse` stand-in naming the pairing port at
+`10.255.0.2`, where `adb forward` carries it in. `adb pair` itself, with the
+code on stdin, and the connect after it are real. Both ports must answer at
+that address before the service is announced, so a wrong code fails as a
+refusal after `found`, never as a route that leads nowhere; the rig's adb
+server must listen on every address of the namespace, or `up` stops.
 
 The rig's phone is named *Rig laptop* on its side and announces itself as
 `sdk_gphone64_x86_64`; numbers are 555 numbers. Sending a text, ringing and

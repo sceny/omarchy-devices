@@ -1902,9 +1902,11 @@ class StaleRunsKeptWhileMounted(unittest.TestCase):
         self.assertEqual(sorted(os.listdir(self.runs)), ["aaaa0001", "aaaa0002"], r.stdout)
 
     def test_nothing_is_removed_when_a_container_cannot_be_inspected(self):
-        r = self.clear(ps="echo sceny-sandbox-1", inspect="exit 1")
+        r = self.clear(ps="echo sceny-sandbox-1", inspect="echo 'Error: container not known' >&2; exit 1")
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(sorted(os.listdir(self.runs)), ["aaaa0001", "aaaa0002"], r.stdout)
+        self.assertIn("kept every run directory: podman could not say what its containers mount: Error: container not known",
+                      r.stdout, "a directory kept for an unreadable container is said, not silent")
 
 
 class DevStatusIsUtc(unittest.TestCase):
@@ -1972,7 +1974,7 @@ def match(c):
     return True
 def fmt(cid, c):
     form = args[args.index("--format") + 1]
-    status = {"running": "Up", "exited": "Exited"}[c["state"]]
+    status = {"running": "Up", "exited": "Exited", "removing": "Removing"}[c["state"]]
     form = re.sub(r'\{\{index \.Labels "([^"]+)"\}\}', lambda m: c["labels"].get(m.group(1), ""), form)
     return form.replace("{{.ID}}", cid).replace("{{.Names}}", c["name"]).replace("{{.Status}}", status).replace("{{.State}}", c["state"])
 def cid_of(ref):
@@ -1988,6 +1990,9 @@ if cmd == "ps":
             print(cid if "-q" in args or "-aq" in args else fmt(cid, c))
 elif cmd == "inspect":
     for cid in map(cid_of, args[3:]):
+        if store[cid]["state"] == "removing":
+            # A removal killed half-way: listed, its storage already gone.
+            sys.exit(f'Error: getting container from store "{cid}": container not known')
         label = re.search(r'index \.Config\.Labels "([^"]+)"', args[2])
         if label:
             print(store[cid]["labels"].get(label.group(1), ""))
@@ -2001,6 +2006,8 @@ elif cmd == "inspect":
             for m in store[cid]["mounts"]:
                 print(m)
 elif cmd == "rm":
+    if os.environ.get("FAKE_RM_FAILS"):
+        sys.exit("Error: " + os.environ["FAKE_RM_FAILS"])
     for cid in [cid_of(a) for a in args[1:] if not a.startswith("-") and a != "0"]:
         store.pop(cid, None)
         with open(path + ".rm", "a") as f:
@@ -2042,7 +2049,7 @@ class FakeStore(unittest.TestCase):
         return {"name": f"sceny-sandbox-{run}", "state": state, "labels": {"org.sceny.sandbox": run, **labels},
                 "mounts": [os.path.join(self.runs, run, "src.tar")], "started": int(time.time()), "conmon": 0}
 
-    def sandbox(self, call):
+    def sandbox(self, call, **extra):
         # The store's path reaches the shell only through the environment, so no
         # process of the test carries it on its command line (verify-clean looks).
         script = (
@@ -2052,7 +2059,7 @@ class FakeStore(unittest.TestCase):
             f"{call}\n"
         )
         env = {"SANDBOX_MACHINE_HOST": ALLOCATOR, "PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": self.tmp, "SANDBOX_STATE": self.state,
-               "SANDBOX": SANDBOX, "FAKE_PODMAN": self.fake, "FAKE_PODMAN_STATE": self.store}
+               "SANDBOX": SANDBOX, "FAKE_PODMAN": self.fake, "FAKE_PODMAN_STATE": self.store, **extra}
         return subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=60, env=env)
 
 
@@ -2097,6 +2104,38 @@ class KilledRunsContainers(FakeStore):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertEqual(self.removed(), [], r.stderr)
         self.assertIn("killed01", os.listdir(self.runs), "a directory a container still mounts stays")
+
+
+class KilledWhileRemoved(FakeStore):
+    """A run killed while its own podman rm ran leaves its container in `removing`, storage gone: the next run removes it and its directory, and verify-clean then passes."""
+
+    def test_the_next_run_removes_a_container_left_in_removing_and_its_directory(self):
+        os.rmdir(os.path.join(self.runs, "session3"))
+        self.containers({
+            "c1": self.unit("killed01", "removing"),
+            "c2": self.unit("live0002", "running"),
+        })
+        r = self.sandbox("cmd_verify_clean")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("containers left: sceny-sandbox-killed01", r.stderr)
+        r = self.sandbox("clear_stale_runs")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.removed(), ["c1"], r.stderr)
+        self.assertIn("removed the containers of runs killed while podman removed them: c1", r.stderr)
+        self.assertEqual(os.listdir(self.runs), ["live0002"], "the killed run's directory goes, the running unit's stays")
+
+    def test_a_session_in_removing_is_not_a_runs_leftover(self):
+        self.containers({"c3": self.unit("session3", "removing", **{"org.sceny.sandbox.dev": "1"})})
+        r = self.sandbox("clear_stale_runs")
+        self.assertEqual(self.removed(), [], r.stderr)
+
+    def test_a_failed_rm_is_said_with_podmans_words(self):
+        self.containers({"c1": self.unit("killed01", "removing")})
+        r = self.sandbox("clear_stale_runs", FAKE_RM_FAILS="container is in a bad state")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("podman rm exited 1 on c1: Error: container is in a bad state", r.stderr)
+        self.assertIn("kept every run directory: podman could not say what its containers mount", r.stderr)
+        self.assertIn("killed01", os.listdir(self.runs))
 
 
 class DeadContainersAfterABoot(FakeStore):

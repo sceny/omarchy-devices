@@ -8,6 +8,7 @@ of the selftest the same way."""
 import hashlib
 import os
 import shutil
+import signal
 import subprocess
 import tempfile
 import textwrap
@@ -400,6 +401,116 @@ class Upgrade(Bash, unittest.TestCase):
             text = f.read()
         self.assertIn("upgrade) cmd_upgrade", text)
         self.assertIn("omarchy plugin update \"$RIG_PLUGIN_ID\" --yes", text)
+
+
+class CheckInstallsTheTree(Bash, unittest.TestCase):
+    """`dev/rig check` cold-installs the tree as it is now, not the package the last `sync` built."""
+
+    def test_check_runs_its_steps_through_rig_check_all(self):
+        with open(os.path.join(DEV, "rig")) as f:
+            text = f.read()
+        body = text[text.index("cmd_check() {"):text.index("cmd_ci() {")]
+        self.assertIn("rig_check_all", body)
+        self.assertNotIn("rig_check_cold_install", body)
+
+    def test_a_file_renamed_after_the_last_build_is_what_the_cold_install_sees(self):
+        src = os.path.join(self.tmp, "src")
+        os.makedirs(src)
+        subprocess.run(["git", "init", "-q", "-b", "main"], cwd=src, check=True, env=self.env)
+        for name, text in (("manifest.json", '{"id": "sceny.devices"}\n'), ("Old.qml", "old\n")):
+            with open(os.path.join(src, name), "w") as f:
+                f.write(text)
+        out = self.bash(self.session() + textwrap.dedent(f"""\
+            RIG_PLUGIN_SRC_ABS={src}
+            rig_build_package_repo >/dev/null 2>&1
+            mv {src}/Old.qml {src}/New.qml
+            rig_plugin_installed() {{ return 1; }}
+            for step in host_untouched lease shell_services_off manifest enable devices screenshot \\
+              hidden repeat_install disable remove; do eval "rig_check_$step() {{ :; }}"; done
+            rig_check_cold_install() {{ ls "$RIG_PKG_REPO" >"$RIG_SESSION/installed"; }}
+            rig_check_all >/dev/null 2>&1
+            cat "$RIG_SESSION/installed"
+            """))
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual(out.stdout.split(), ["New.qml", "manifest.json"])
+
+
+class EventualChecksKeepTheirEvidence(Bash, unittest.TestCase):
+    """A check that waits keeps every answer that changed and, when it fails, the shell's log."""
+
+    def run_check(self, condition, budget):
+        return self.bash(self.session() + textwrap.dedent(f"""\
+            mkdir -p "$RIG_EVIDENCE"
+            printf 'qml: the shell line\\n' >"$RIG_LOGS/shell.log"
+            cond() {{ n=$(( $(cat "$RIG_SESSION/n" 2>/dev/null || echo 0) + 1 )); echo "$n" >"$RIG_SESSION/n"; {condition}; }}
+            rig_assert_eventually waits {budget} "it never came" cond >/dev/null 2>&1
+            printf 'status=%s\\n' "$?"
+            cat "$RIG_EVIDENCE/waits.log"
+            """))
+
+    def test_a_failure_keeps_each_new_answer_and_the_shell_log(self):
+        out = self.run_check(
+            'if ((n < 3)); then echo "Target not found"; else echo \'{"daemon":false}\'; fi; return 1', 2)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertIn("status=1", out.stdout)
+        self.assertEqual(out.stdout.count("Target not found"), 1)
+        self.assertIn('{"daemon":false}', out.stdout)
+        self.assertIn("still false after 2s", out.stdout)
+        self.assertIn("qml: the shell line", out.stdout)
+
+    def test_a_pass_keeps_the_answers_without_the_shell_log(self):
+        out = self.run_check('echo "answer $n"; ((n >= 2))', 10)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertIn("status=0", out.stdout)
+        self.assertIn("answer 2", out.stdout)
+        self.assertIn("pass after 2 attempt(s)", out.stdout)
+        self.assertNotIn("qml: the shell line", out.stdout)
+
+
+class ShellOutlivesTheCommandThatStartedIt(Bash, unittest.TestCase):
+    """`rig check` starts the shell again; a timeout that ends the check leaves it running."""
+
+    def test_a_timeout_that_kills_the_starting_group_leaves_the_shell(self):
+        stubs = os.path.join(self.tmp, "stubs")
+        pidfile = os.path.join(self.tmp, "shell.pid")
+        self.tool(stubs, "quickshell", f"#!/bin/bash\necho $$ >{pidfile}\nexec sleep 60\n")
+        self.tool(stubs, "omarchy-shell", "#!/bin/bash\necho ok\n")
+        script = os.path.join(self.tmp, "t.sh")
+        with open(script, "w") as f:
+            f.write(SOURCE + self.session() + textwrap.dedent("""\
+                OMARCHY_PATH=/usr/share/omarchy
+                rig_guard_nested_shell() { :; }
+                rig_start_shell >/dev/null 2>&1 || exit 3
+                echo started
+                sleep 30
+                """))
+        env = dict(self.env, PATH=stubs + os.pathsep + self.env["PATH"])
+        # The test kills the group itself: what `timeout` signals differs between coreutils.
+        proc = subprocess.Popen(["bash", script], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                text=True, env=env, start_new_session=True)
+        self.addCleanup(lambda: proc.poll() is None and os.killpg(proc.pid, signal.SIGKILL))
+        self.assertEqual(proc.stdout.readline().strip(), "started", proc.stderr.read() if proc.poll() else "")
+        deadline = time.monotonic() + 10
+        while not (os.path.exists(pidfile) and os.path.getsize(pidfile)) and time.monotonic() < deadline:
+            time.sleep(0.05)
+        with open(pidfile) as f:
+            pid = int(f.read())
+        self.addCleanup(lambda: subprocess.run(["kill", "-KILL", str(pid)], capture_output=True))
+        os.killpg(proc.pid, signal.SIGKILL)
+        proc.wait(timeout=10)
+        self.assertEqual(proc.returncode, -signal.SIGKILL)
+        time.sleep(0.5)
+        self.assertTrue(alive(pid), f"the shell {pid} ended with the group that started it")
+
+
+
+def alive(pid):
+    """True while pid runs; a zombie waiting for its reaper counts as ended."""
+    try:
+        with open(f"/proc/{pid}/stat") as f:
+            return f.read().rsplit(")", 1)[1].split()[0] != "Z"
+    except FileNotFoundError:
+        return False
 
 
 if __name__ == "__main__":

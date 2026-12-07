@@ -27,12 +27,19 @@ Singleton {
   // `text` goes to wl-copy's stdin, never to its command line. Answers whether
   // the copy started; `done` is called when it ended.
   function copyText(text, done) {
-    return _copy(false, text, done)
+    return _copy("", text, done)
+  }
+
+  // A secret the user did not write (a one-time sign-in code): offered with
+  // the password manager's hint, so a clipboard history (Omarchy's keeps 500
+  // copies on disk) skips it. Pasting it works as any copy.
+  function copySecret(text, done) {
+    return _copy("sensitive", text, done)
   }
 
   // The primary selection (middle-click paste). No caller today.
   function copyPrimary(text, done) {
-    return _copy(true, text, done)
+    return _copy("primary", text, done)
   }
 
   // The only read: `cb(text)` with what arrived in time, else `cb("")`.
@@ -45,10 +52,12 @@ Singleton {
     return true
   }
 
-  function _copy(primary, text, done) {
+  function _copy(kind, text, done) {
     if (_copier.running) return false
     _copier.text = String(text)
-    _copier.command = primary ? ["wl-copy", "--primary"] : ["wl-copy"]
+    _copier.command = kind === "primary" ? ["wl-copy", "--primary"]
+                    : kind === "sensitive" ? ["wl-copy", "--sensitive"]
+                    : ["wl-copy"]
     _copyDone = done || null
     _copier.running = true
     copyWatchdog.restart()
