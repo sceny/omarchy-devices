@@ -7,7 +7,7 @@ import "Model.js" as Model
 // that goes to the row, tile or card holding the cursor (its CursorStop).
 // Moved by a key (`keyedAt`, just now), it slides there at the panel's pace;
 // moved by the pointer, or appearing, it lands at once, so it never trails
-// the mouse. Every frame it keeps to its item, so a fold opening or the page
+// the mouse. Every frame its window is up it keeps to its item, so a fold opening or the page
 // sliding carries it along. Items under it draw no cursor of their own.
 Item {
   id: glide
@@ -19,6 +19,9 @@ Item {
   property double keyedAt: 0
 
   readonly property bool active: shown && !!target && target.visible
+  // The panel's window is up (open, or fading out). A closed panel's items
+  // keep `visible`, so a loop gated on that alone ran every frame behind it.
+  readonly property bool onScreen: !!Window.window && Window.window.visible
   opacity: active ? 1 : 0
   visible: opacity > 0
   Behavior on opacity { NumberAnimation { duration: Model.MOTION.inMs * glide.motion; easing.type: Easing.OutCubic } }
@@ -58,7 +61,7 @@ Item {
     }
     placed = true
   }
-  FrameAnimation { running: glide.active || glide.visible; onTriggered: glide.track() }
+  FrameAnimation { running: glide.onScreen && (glide.active || glide.visible); onTriggered: glide.track() }
 
   CursorSurface {
     anchors.fill: parent

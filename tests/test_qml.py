@@ -1031,5 +1031,90 @@ class QmlTextIsPlain(unittest.TestCase):
         self.assertEqual(self.planted("Item { elide: Text.ElideRight; wrapMode: TextEdit.Wrap }\n"), [])
 
 
+def enclosing_open(clean, at):
+    """The `{` of the innermost object around `at`, or -1."""
+    depth = 0
+    for i in range(at - 1, -1, -1):
+        if clean[i] == "}": depth += 1
+        elif clean[i] == "{":
+            if depth == 0: return i
+            depth -= 1
+    return -1
+
+
+def matching_close(clean, open_at):
+    depth = 0
+    for i in range(open_at, len(clean)):
+        if clean[i] == "{": depth += 1
+        elif clean[i] == "}":
+            depth -= 1
+            if depth == 0: return i
+    return len(clean)
+
+
+def own_running(clean, open_at):
+    """The object's own `running:` expression (its nested objects' left out), or None."""
+    body, depth = [], 0
+    for c in clean[open_at + 1:matching_close(clean, open_at)]:
+        if c == "{": depth += 1
+        if depth == 0: body.append(c)
+        if c == "}": depth -= 1
+    m = re.search(r"\brunning\s*:\s*([^;\n]*)", "".join(body))
+    return m.group(1).strip() if m else None
+
+
+def loops_not_gated_on_screen(path):
+    """A FrameAnimation, or an animation looping forever, whose `running:`
+    does not ask `onScreen` (its window is up). A closed panel's items keep
+    `visible`, so a loop gated on that alone runs every frame behind it,
+    with the shell's main thread busy while nothing shows (SCE-3143). An
+    animation nested in another takes its parent's `running:`."""
+    clean = code_only(open(path).read())
+    found = []
+    starts = [m.end() - 1 for m in re.finditer(r"\bFrameAnimation\s*\{", clean)]
+    starts += [enclosing_open(clean, m.start()) for m in re.finditer(r"\bAnimation\.Infinite\b", clean)]
+    for open_at in starts:
+        if open_at < 0: continue
+        at, running = open_at, own_running(clean, open_at)
+        while running is None:
+            outer = enclosing_open(clean, at)
+            head = re.search(r"([A-Za-z_][\w.]*)(\s+on\s+[\w.]+)?\s*$", clean[:outer]) if outer >= 0 else None
+            if not head or not head.group(1).endswith("Animation"): break
+            at, running = outer, own_running(clean, outer)
+        if running is None or not re.search(r"\bonScreen\b", running):
+            line = clean.count("\n", 0, open_at) + 1
+            found.append("%s:%d: running: %s" % (os.path.basename(path), line, running))
+    return found
+
+
+class LoopsRunOnlyOnScreen(unittest.TestCase):
+    def test_every_loop_asks_its_window(self):
+        found = [p for f in sorted(glob.glob(os.path.join(ROOT, "*.qml"))) for p in loops_not_gated_on_screen(f)]
+        self.assertEqual(found, [], "\n".join(found))
+
+    def planted(self, source):
+        import tempfile
+        with tempfile.NamedTemporaryFile("w", suffix=".qml", delete=False) as f:
+            f.write(source)
+        try:
+            return loops_not_gated_on_screen(f.name)
+        finally:
+            os.remove(f.name)
+
+    def test_the_check_finds_one(self):
+        self.assertEqual(len(self.planted(
+            "Item {\n  FrameAnimation { running: glide.visible; onTriggered: glide.track() }\n"
+            "  RotationAnimator on rotation { loops: Animation.Infinite; running: ring.visible }\n"
+            "  SequentialAnimation on opacity {\n    loops: Animation.Infinite\n    NumberAnimation { to: 1 }\n  }\n"
+            "  FrameAnimation { onTriggered: glide.track() }\n}\n")), 4)
+
+    def test_the_check_passes_a_gated_one(self):
+        self.assertEqual(self.planted(
+            "Item {\n  FrameAnimation { running: glide.onScreen && glide.visible; onTriggered: glide.track() }\n"
+            "  SequentialAnimation {\n    running: root.onScreen && root.ringing\n    loops: Animation.Infinite\n"
+            "    SequentialAnimation {\n      loops: Animation.Infinite\n      NumberAnimation { to: 1 }\n    }\n  }\n"
+            "  // FrameAnimation { running: true }\n}\n"), [])
+
+
 if __name__ == "__main__":
     unittest.main()
