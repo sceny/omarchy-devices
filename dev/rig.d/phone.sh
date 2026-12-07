@@ -172,6 +172,13 @@ rig_guard_bus() {
 
 rig_adb() { "${RIG_IN_NS[@]}" adb "$@"; }
 
+rig_adb_listens_wide() {
+  # A TCP listener on the port in the namespace on every address, as `adb -a`
+  # opens its own and its forwards: not loopback only.
+  "${RIG_IN_NS[@]}" ss -Hltn "sport = :$1" 2>/dev/null |
+    awk '{ print $4 }' | grep -Eq '^(\*|0\.0\.0\.0|\[::\]):'
+}
+
 rig_adb_start() {
   # `-a` so the server listens on the namespace's address too: the phone's
   # payload connections to the daemon (ports 1739-1764) land on that address
@@ -179,11 +186,17 @@ rig_adb_start() {
   "${RIG_IN_NS[@]}" adb -a -P "$RIG_ADB_PORT" nodaemon server >>"$RIG_LOGS/adb.log" 2>&1 &
   RIG_ADB_PID=$!
   rig_state_set adb_pid "$RIG_ADB_PID"
+  # No adb client runs until this server listens: a client that finds no
+  # server starts adb's own on loopback, this one then cannot bind its port,
+  # and nothing answers at the namespace's address.
   local i
   for i in $(seq 1 50); do
-    rig_adb devices >/dev/null 2>&1 && break
+    rig_adb_listens_wide "$RIG_ADB_PORT" && break
+    kill -0 "$RIG_ADB_PID" 2>/dev/null || break
     sleep 0.2
   done
+  rig_adb_listens_wide "$RIG_ADB_PORT" && kill -0 "$RIG_ADB_PID" 2>/dev/null ||
+    rig_die "adb server is not listening on every address of the namespace (see $RIG_LOGS/adb.log)"
   rig_adb devices >/dev/null 2>&1 || rig_die "adb server did not start (see $RIG_LOGS/adb.log)"
   rig_ok "adb server (pid $RIG_ADB_PID, in the namespace)"
 }
@@ -726,6 +739,12 @@ rig_phone_listening_ports() {
     while read -r hex; do printf '%d\n' "$((16#$hex))"; done | sort -n
 }
 
+rig_ns_tcp_open() {
+  # rig_ns_tcp_open ADDR PORT — 0 when a TCP connect to it from the namespace
+  # succeeds; the connection closes at once, before a byte is sent.
+  "${RIG_IN_NS[@]}" timeout 3 bash -c 'exec 3<>"/dev/tcp/$1/$2"' _ "$1" "$2" 2>/dev/null
+}
+
 rig_adb_qr_pair() {
   # rig_adb_qr_pair [scanned password] — runs the panel's QR pairing once and
   # prints what happened. 0 when the bridge paired, connected, and its adb
@@ -787,6 +806,16 @@ EOF
       echo "phone pairing port $pair_port, connect port $connect_port"
       rig_adb -s "emulator-$RIG_EMU_PORT" forward "tcp:$pair_port" "tcp:$pair_port" >/dev/null
       rig_adb -s "emulator-$RIG_EMU_PORT" forward "tcp:$connect_port" "tcp:$connect_port" >/dev/null
+    fi
+    # Both ports answer at the address announced, so a refusal below is the
+    # phone's answer to the code and not a route that leads nowhere.
+    if ((!status)) && ! rig_ns_tcp_open "$RIG_NS_ADDR" "$pair_port"; then
+      echo "nothing answers at $RIG_NS_ADDR:$pair_port, the pairing port announced"
+      status=1
+    elif ((!status)) && ! rig_ns_tcp_open "$RIG_NS_ADDR" "$connect_port"; then
+      echo "nothing answers at $RIG_NS_ADDR:$connect_port, the connect port announced"
+      status=1
+    elif ((!status)); then
       printf '=;dummy0;IPv4;%s;_adb-tls-pairing._tcp;local;rig-phone.local;%s;%s;\n' \
         "$name" "$RIG_NS_ADDR" "$pair_port" >"$dir/mdns_adb-tls-pairing._tcp"
       printf '=;dummy0;IPv4;adb-rig;_adb-tls-connect._tcp;local;rig-phone.local;%s;%s;\n' \
@@ -808,8 +837,14 @@ EOF
 
   if ((!status)); then
     if [[ -n $given ]]; then
+      # Refused by adb pair: the bridge found the phone, then the pairing failed.
       jq -e 'select(.ev == "paired")' "$dir/events" >/dev/null && status=1
-      ((bridge_status)) || status=1
+      jq -sre '[.[].ev] | index("found") as $f | $f != null and (.[$f + 1:] == ["error"])' \
+        "$dir/events" >/dev/null || {
+        echo "the bridge did not find the phone and then fail to pair"
+        status=1
+      }
+      ((bridge_status == 2)) || status=1
     else
       ((bridge_status)) && status=1
       jq -e 'select(.ev == "paired")' "$dir/events" >/dev/null || status=1

@@ -385,7 +385,10 @@ The phone's camera is played by reading the payload the bridge hands to
 the call Settings makes after a scan; the phone's mDNS, which stays inside
 the emulator's NAT, by an `avahi-browse` stand-in naming the pairing port at
 `10.255.0.2`, where `adb forward` carries it in. `adb pair` itself, with the
-code on stdin, and the connect after it are real.
+code on stdin, and the connect after it are real. Both ports must answer at
+that address before the service is announced, so a wrong code fails as a
+refusal after `found`, never as a route that leads nowhere; the rig's adb
+server must listen on every address of the namespace, or `up` stops.
 
 The rig's phone is named *Rig laptop* on its side and announces itself as
 `sdk_gphone64_x86_64`; numbers are 555 numbers. Sending a text, ringing and
