@@ -17,6 +17,7 @@ ROOT = Path(__file__).resolve().parent.parent
 SCRIPT = ROOT / "dev" / "release-hold"
 SHA = "0123456789abcdef0123456789abcdef01234567"
 OTHER = "fedcba9876543210fedcba9876543210fedcba98"
+BRANCH = "candidate-1.0.0"
 
 FAKE_GH = r'''#!/usr/bin/env python3
 import json, os, subprocess, sys
@@ -87,8 +88,7 @@ if argv[:2] == ["api", "graphql"]:
     sys.exit(0)
 
 if argv[:2] == ["api", "--paginate"]:
-    if state["exists"]:
-        print(7)
+    emit(json.dumps([{"id": 7, "name": "release hold lock: " + state["lock"]}] if state["exists"] else []))
     sys.exit(0)
 
 if argv[:1] == ["api"] and "-X" in argv:
@@ -108,10 +108,10 @@ if argv[:1] == ["api"] and "/rulesets/" in argv[1]:
         print(state["enforcement"])
     else:
         print(json.dumps({
-            "name": "release hold lock: develop",
+            "name": "release hold lock: " + state["lock"],
             "target": "branch",
             "enforcement": state["enforcement"],
-            "conditions": {"ref_name": {"include": ["refs/heads/develop"], "exclude": []}},
+            "conditions": {"ref_name": {"include": ["refs/heads/" + state["lock"]], "exclude": []}},
             "rules": [{"type": "update"}],
             "bypass_actors": [{"actor_id": None, "actor_type": "DeployKey", "bypass_mode": "always"}],
         }))
@@ -122,6 +122,8 @@ if argv[:2] == ["pr", "view"]:
     field = argv[argv.index("--json") + 1]
     if field == "id":
         print(f"PR_{number}")
+    elif field == "baseRefName":
+        print(state["pr_base"])
     elif field == "headRefOid":
         print(state["head"])
     else:
@@ -147,8 +149,10 @@ failures = []
 cases = 0
 
 
-def run(workdir, args, exists=True, enforcement="active", queue=(), merge=True, polls="180", stray=None, has_queue=True, probe_fails=False):
+def run(workdir, args, exists=True, enforcement="active", queue=(), merge=True, polls="180", stray=None, has_queue=True, probe_fails=False, base=BRANCH, pr_base=BRANCH):
     state = {
+        "lock": BRANCH,
+        "pr_base": pr_base,
         "exists": exists,
         "enforcement": enforcement,
         "queue": list(queue),
@@ -169,6 +173,8 @@ def run(workdir, args, exists=True, enforcement="active", queue=(), merge=True, 
         "RELEASE_HOLD_TEST_STATE": str(state_path),
         "RELEASE_HOLD_POLLS": polls,
     }
+    if base is not None:
+        env["RELEASE_HOLD_BASE"] = base
     done = subprocess.run([str(SCRIPT), *args], env=env, capture_output=True, text=True)
     return done.returncode, done.stdout + done.stderr, json.loads(state_path.read_text())
 
@@ -190,8 +196,12 @@ def main():
         rc, out, st = run(workdir, ["install"], exists=False, enforcement="disabled")
         check("install creates the lock", rc == 0 and st["exists"], out)
         check(
-            "install creates it disabled, update rule, deploy key bypass",
-            any('"type": "update"' in l and "DeployKey" in l for l in st["log"]),
+            "install creates it disabled, update and deletion rules, deploy key bypass, on the named branch",
+            any(
+                '"type": "update"' in l and '"type": "deletion"' in l and "DeployKey" in l
+                and f"refs/heads/{BRANCH}" in l and f"release hold lock: {BRANCH}" in l
+                for l in st["log"]
+            ),
             st["log"],
         )
 
@@ -335,6 +345,28 @@ def main():
 
         rc, out, st = run(workdir, ["status"], enforcement="active", queue=[7])
         check("status shows the lock and the queue", rc == 0 and "lock active" in out and "7" in out, out)
+
+        rc, out, st = run(workdir, ["status"], enforcement="disabled", base=None)
+        check(
+            "status names every hold lock by its branch, with no base given",
+            rc == 0 and out.strip() == f"{BRANCH}: lock disabled; merge queue:",
+            out,
+        )
+
+        for verb in (["install"], ["set"], ["lift"], ["fix", "160", SHA]):
+            rc, out, st = run(workdir, verb, enforcement="disabled", base=None)
+            check(
+                f"{verb[0]} refuses without a branch, changing nothing",
+                rc != 0 and "RELEASE_HOLD_BASE=candidate-X.Y.Z" in out and not st["log"] and st["enforcement"] == "disabled",
+                f"{out} {st['log']}",
+            )
+
+        rc, out, st = run(workdir, ["fix", "160", SHA], enforcement="active", has_queue=False, pr_base="develop")
+        check(
+            "fix refuses a pull request into another branch, before it lifts the lock",
+            rc != 0 and "goes into develop" in out and not st["log"] and st["enforcement"] == "active",
+            f"{out} {st['log']}",
+        )
 
     if failures:
         print("\n".join(failures), file=sys.stderr)

@@ -8,11 +8,11 @@ name: release
 #   writes), the pushed commit is tagged vX.Y.Z, the release is published
 #   with that CHANGELOG section as its notes, and develop is brought level
 #   with main;
-# - the release hold's lock on develop (dev/release-hold) refuses every update
-#   while it is enforced, and the workflow token cannot pass it, so the push to
-#   develop goes with the deploy key in secret DEVELOP_SYNC_KEY, the lock's only
-#   bypass actor. The secret lives in environment `release`, which only main can
-#   deploy from and which waits for the owner's approval before a job reads it;
+# - the push to develop goes with the deploy key in secret DEVELOP_SYNC_KEY,
+#   the bypass actor of every release hold lock (dev/release-hold), so a lock
+#   left enforced on develop does not stop it. The secret lives in environment
+#   `release`, which only main can deploy from and which waits for the owner's
+#   approval before a job reads it;
 # - a release that reaches main as a single-parent commit (a squash or a
 #   rebase) fails the publish job once it is tagged: the release pull request
 #   is merged with a merge commit. GitHub offers no per-pull-request check of

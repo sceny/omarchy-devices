@@ -1,24 +1,29 @@
 #!/usr/bin/env bash
-# The release hold on develop. While it is set, the lock ruleset refuses every update
-# to develop, so the merge queue cannot merge a pull request and no push lands. The
-# release's deploy key keeps its bypass, so the sync of develop to main still lands.
+# The release hold on a candidate branch. A release candidate lives on its own branch,
+# candidate-X.Y.Z, cut at the candidate SHA; develop stays open. While the hold is set,
+# the lock ruleset refuses every update to that branch and its deletion, so only the
+# named fix lands on it. The deploy key keeps its bypass.
 #
-#   dev/release-hold install     create the lock ruleset, disabled; once per repository
-#   dev/release-hold set         hold: the lock is enforced
-#   dev/release-hold fix <pr> <sha> [--merge]
-#                                let pull request <pr> through at its reviewed head <sha>:
-#                                lift the lock, merge <pr>, then enforce the lock again
-#   dev/release-hold lift        release: the lock is disabled
-#   dev/release-hold status      the lock's enforcement and the develop merge queue
+#   RELEASE_HOLD_BASE=candidate-X.Y.Z dev/release-hold install
+#                                create the branch's lock ruleset, disabled; once per branch
+#   RELEASE_HOLD_BASE=candidate-X.Y.Z dev/release-hold set
+#                                hold: the lock is enforced
+#   RELEASE_HOLD_BASE=candidate-X.Y.Z dev/release-hold fix <pr> <sha> [--merge]
+#                                let pull request <pr> into the branch at its reviewed head
+#                                <sha>: lift the lock, merge <pr>, then enforce the lock again
+#   RELEASE_HOLD_BASE=candidate-X.Y.Z dev/release-hold lift
+#                                release: the lock is disabled
+#   dev/release-hold status      every hold lock's enforcement, and its branch's merge queue
 #
-# The base is RELEASE_HOLD_BASE (develop). With a merge queue, fix refuses while another
-# pull request is queued, and removes any that enters during the fix, so the lock is down
-# only for it. Without one, fix squash-merges the pull request, or makes a merge commit with
+# install, set, fix and lift need RELEASE_HOLD_BASE, the branch they act on. fix refuses a
+# pull request into any other branch. With a merge queue, fix refuses while another pull
+# request is queued, and removes any that enters during the fix, so the lock is down only
+# for it. Without one, fix squash-merges the pull request, or makes a merge commit with
 # --merge (a back-merge of main keeps main as a parent). Either way fix refuses any head but
 # <sha> before it lifts the lock, and the merge takes only <sha>.
 set -euo pipefail
 
-base=${RELEASE_HOLD_BASE:-develop}
+base=${RELEASE_HOLD_BASE:-}
 repo=${GITHUB_REPOSITORY:-}
 [ -n "$repo" ] || repo=$(gh repo view --json nameWithOwner --jq .nameWithOwner)
 owner=${repo%/*}
@@ -29,6 +34,10 @@ die() { echo "release-hold: $*" >&2; exit 1; }
 
 ruleset_id() {
   gh api --paginate "repos/$repo/rulesets" --jq ".[] | select(.name == \"$ruleset\") | .id"
+}
+
+need_base() {
+  [ -n "$base" ] || die "name the branch: RELEASE_HOLD_BASE=candidate-X.Y.Z dev/release-hold ${1:-}"
 }
 
 enforcement() {
@@ -83,13 +92,13 @@ install() {
     enforcement: "disabled",
     conditions: {ref_name: {include: [$ref], exclude: []}},
     bypass_actors: [{actor_id: null, actor_type: "DeployKey", bypass_mode: "always"}],
-    rules: [{type: "update"}]
+    rules: [{type: "update"}, {type: "deletion"}]
   }' | gh api -X POST "repos/$repo/rulesets" --input - >/dev/null
   echo "release-hold: created \"$ruleset\" (disabled)"
 }
 
 fix() {
-  local pr=$1 sha=$2 method=squash n=0 queued stray head q
+  local pr=$1 sha=$2 method=squash n=0 queued stray head q into
   [[ $pr =~ ^[0-9]+$ && $sha =~ ^[0-9a-f]{40}$ ]] || die "usage: dev/release-hold fix <pr> <sha> [--merge]"
   case ${3:-} in
     "") ;;
@@ -104,6 +113,8 @@ fix() {
   if [ "$method" = merge ] && [ "$q" = true ]; then
     die "$base has a merge queue, which sets the merge method: fix without --merge"
   fi
+  into=$(gh pr view "$pr" -R "$repo" --json baseRefName -q .baseRefName)
+  [ "$into" = "$base" ] || die "#$pr goes into $into, not $base: $base is still on hold"
   head=$(gh pr view "$pr" -R "$repo" --json headRefOid -q .headRefOid)
   [ "$head" = "$sha" ] || die "#$pr is at $head, not the reviewed $sha: $base is still on hold"
   trap 'set_enforcement active' EXIT
@@ -133,6 +144,10 @@ fix() {
 }
 
 case ${1:-} in
+  install | set | fix | lift) need_base "$1" ;;
+esac
+
+case ${1:-} in
   install)
     install
     ;;
@@ -148,10 +163,14 @@ case ${1:-} in
     echo "release-hold: $base is released"
     ;;
   status)
-    echo "$base: lock $(enforcement); merge queue: $(queue | cut -d' ' -f1 | tr '\n' ' ')"
+    locks=$(gh api --paginate "repos/$repo/rulesets" --jq '.[] | select(.name | startswith("release hold lock: ")) | "\(.id) \(.name | ltrimstr("release hold lock: "))"')
+    [ -n "$locks" ] || { echo "no hold lock: run dev/release-hold install"; exit 0; }
+    while read -r id base <&3; do
+      echo "$base: lock $(gh api "repos/$repo/rulesets/$id" --jq .enforcement); merge queue: $(queue | cut -d' ' -f1 | tr '\n' ' ')"
+    done 3<<< "$locks"
     ;;
   *)
-    sed -n '2,11p' "$0" >&2
+    sed -n '2,18p' "$0" >&2
     exit 2
     ;;
 esac

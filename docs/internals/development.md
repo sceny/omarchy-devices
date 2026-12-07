@@ -495,7 +495,8 @@ See [Screenshots](screenshots.md): demo data only.
 
 `main` is what users install and moves only at a release; changes go into
 `develop` through pull requests, CI green and checked in the sandbox. A
-release merges `develop` into `main`; the `release` workflow tags it and
+release merges its candidate branch, cut from `develop`, into `main`; the
+`release` workflow tags it and
 publishes the notes from [CHANGELOG.md](../../CHANGELOG.md).
 The checks that close a release, and the owner's go, are in
 [Releasing](releasing.md).

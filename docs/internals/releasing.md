@@ -22,7 +22,7 @@ this template. `X.Y.Z` is the version.
 
 | Kind | When | Branch | Pull request into |
 |---|---|---|---|
-| **minor** | a new feature on `develop` | `release-X.Y.Z` from `develop` | `develop`, then `develop` into `main` |
+| **minor** | a new feature on `develop` | `release-X.Y.Z` from `develop` | `develop`; then the candidate branch `candidate-X.Y.Z` into `main` |
 | **patch** | fixes only on `develop` | the same as minor | the same as minor |
 | **urgent** | a fix users need now, or a maintainer's finding on the marketplace issue; only after the owner's go for it | `fix-X.Y.Z` from `main` | `main`, then `main` into `develop` |
 
@@ -30,12 +30,12 @@ this template. `X.Y.Z` is the version.
 |---|---|---|---|---|
 | R0 | the release (holds the status page) | Omar | R1 to R8 | the freeze check is clean, the release is published, the marketplace issue is filed or not needed, both trackers are closed |
 | R1 | prepare: `dev/release-prepare X.Y.Z` (version, CHANGELOG section, branch); for urgent, the fix itself is on this pull request | Panel Engineer | | the head has the version and its CHANGELOG section; CI is green, `release` check included, on the first push |
-| R2 | review with security check (the regular pull-request review) | Panel QA | R1 | PASS on the candidate SHA; for minor and patch, merged into `develop` |
+| R2 | review with security check (the regular pull-request review) | Panel QA | R1 | PASS on the candidate SHA; for minor and patch, merged into `develop`, `candidate-X.Y.Z` cut at the merge and its lock set (*The release hold*) |
 | R3 | regression, cold install, upgrade from the live tag | Plugin DevOps runs, Panel QA gives the verdict | R2 | the regression record is PASS on the candidate SHA, with the *needs a real device* list |
 | R4 | release security review: the whole plugin, plus `last-tag..candidate` | the security specialist | R2 | PASS on the candidate SHA; a FAIL rejects the candidate |
 | R5 | the owner's machine on the candidate | Plugin DevOps | R3, R4 | the owner's folder is at the SHA, the shell is restarted and `dev/loaded-code` exits 0; the back date is on R0's status page |
 | R6 | the owner's go: the status page and nothing else | the chief of staff carries it to the owner | R5 | the owner said go or no for that SHA |
-| R7 | merge, tag, publish, back to `develop` (*Releasing* steps 2 and 3) | Plugin DevOps | R6 | tag `vX.Y.Z` on a merge commit, never a squash; the release is published; `develop` is level with `main` |
+| R7 | merge `candidate-X.Y.Z` into `main`, tag, publish, back to `develop` (*Releasing* steps 2 and 3), lift the lock | Plugin DevOps | R6 | tag `vX.Y.Z` on a merge commit, never a squash; the release is published; `develop` carries `main`; the candidate's lock lifted and its branch deleted |
 | R8 | the owner's machine back on `develop` (*The owner's request*) | Plugin DevOps | R5 | the folder is on `develop`, `follow-develop`'s next line for it reads `updated` or `up-to-date`, and `dev/loaded-code` exits 0, by the back date at the latest |
 
 On R0, Omar then files or edits the marketplace issue and opens the
@@ -52,9 +52,11 @@ named step for the chief of staff, once, in this chain.
   blocker, and its text names who starts it and when. The agent who starts a
   step sets each later step another agent holds `blocked` on it. A task
   blocked on a `backlog` task shows as needing a person's attention.
-- **The candidate is the head of R1's pull request when R2 passes.** R3 and R4
-  start only then. A new commit on it voids R2 to R6: each runs again on the
-  new head, and no task is created.
+- **The candidate is the head of R1's pull request when R2 passes,** kept on
+  `candidate-X.Y.Z` from R2's merge (*The release hold*). R3 and R4 start
+  only then. A new commit on that branch voids R2 to R6: each runs again on
+  the new head, and no task is created. A commit on `develop` changes nothing
+  in the chain.
 - **R8 runs on the first of four events:** the owner's go, the owner's no,
   the back date, or the owner asking for `develop`'s changes. Plugin DevOps
   keeps it `in_progress` from R5's close with an issue monitor on the back
@@ -153,44 +155,65 @@ public-text check reads it, so the branch name carries no task id.
 
 ## The release hold: `dev/release-hold`
 
-A release candidate on `develop` is held by a repository ruleset, the lock
-`release hold lock: develop`. While it is enforced, nothing reaches `develop`
-except through the named fix. The lock has one bypass, a deploy key, and an
-update rule on `develop`.
+A release holds only its candidate. After R2 merges the release-prepare pull
+request into `develop`, the candidate SHA (that merge commit) gets its own
+branch, `candidate-X.Y.Z`, and a repository ruleset locks it, `release hold
+lock: candidate-X.Y.Z`. While the lock is enforced, nothing reaches the branch
+except through the named fix, and the branch cannot be deleted. The lock has
+one bypass, a deploy key. `develop` is never held: work that is not a
+candidate fix (the sandbox, the rig, CI, the next version's features) keeps
+landing there while R3 to R7 and the owner's go wait.
 
 ```bash
-RELEASE_HOLD_BASE=develop dev/release-hold install   # once: the lock, disabled
-dev/release-hold set                                  # hold: enforce the lock
-dev/release-hold fix <pr> <sha> [--merge]            # merge one pull request through the hold
-dev/release-hold lift                                 # release hold off: disable the lock
-dev/release-hold status                               # lock, and the develop merge queue
+C=candidate-X.Y.Z
+gh api -X POST repos/sceny/omarchy-devices/git/refs -f ref=refs/heads/$C -f sha=<candidate SHA>
+RELEASE_HOLD_BASE=$C dev/release-hold install   # once per candidate: the lock, disabled
+RELEASE_HOLD_BASE=$C dev/release-hold set       # hold: enforce the lock
+RELEASE_HOLD_BASE=$C dev/release-hold fix <pr> <sha> [--merge]   # one candidate fix through the hold
+RELEASE_HOLD_BASE=$C dev/release-hold lift      # hold off: disable the lock
+dev/release-hold status                         # every hold lock by branch, and its merge queue
 ```
 
-- `install` creates the lock disabled and refuses to change one that exists.
-  `set` refuses without it.
-- Set the hold before the release-prepare pull request lands, and land that
-  pull request with `fix <pr> <sha>`. Candidate fixes go in only with `fix <pr> <sha>`.
-  `<sha>` is the full head the review read.
-- `fix <pr> <sha>` refuses any other head before it lifts the lock. It then lifts
-  the lock, merges the pull request at `<sha>` and enforces the lock again, whatever
-  the outcome. The merge depends on whether `develop` has a merge queue:
+- R2 cuts the branch at the SHA its merge made, installs and sets the lock in
+  the same run, and writes the SHA and the branch on the status page.
+- `install`, `set`, `fix` and `lift` act only on the branch
+  `RELEASE_HOLD_BASE` names, and refuse without it. `install` creates the lock
+  disabled and refuses to change one that exists. `set` refuses without it.
+- A candidate fix is a pull request into `candidate-X.Y.Z`, reviewed as every
+  pull request is, and merged only with `fix <pr> <sha>`: `<sha>` is the full
+  head the review read. It is a new candidate, so R2 to R6 run again on the
+  branch's new head. `develop` gets the fix from the release's back-merge
+  (`dev/develop-sync`, *Releasing* step 3); a fix `develop` needs sooner is a
+  pull request into `develop` too.
+- A change to the rig, the sandbox or the regression is not a candidate fix:
+  `dev/regression` runs `develop`'s `dev/` on the candidate (`--harness
+  develop`, the default), so it lands on `develop` and the next run uses it.
+- `fix <pr> <sha>` refuses a pull request into any other branch and any other
+  head, before it lifts the lock. It then lifts the lock, merges the pull
+  request at `<sha>` and enforces the lock again, whatever the outcome. The
+  merge depends on whether the branch has a merge queue:
   - With a merge queue, it enqueues the pull request with `expectedHeadOid` set to
     `<sha>`, waits for it to merge, and refuses while another pull request is queued.
     It stops when one enters during the wait and removes both from the queue. A pull
     request that does not merge leaves the lock enforced.
   - Without one, it squash-merges the pull request with `--match-head-commit <sha>`.
-    `develop` has no merge queue, so this is the path it takes. A refused merge
-    leaves the lock enforced. `--merge` makes a merge commit instead of a squash,
-    so `main` stays a parent of `develop`; with a merge queue it is refused, since
-    the queue sets the method.
-- `lift` after the release has landed and `develop` is level with `main`, or
-  when the release is called off.
-- An urgent `fix-X.Y.Z` (from `main`) does not use the hold: its chain never sets the lock, and its pull request into `main` is not held.
-- An urgent fix's back-merge is the release run's own: `dev/develop-sync` merges `main` into `develop` and pushes it with the deploy key, which passes the lock, hold set or not.
-- A conflicting back-merge (`dev/develop-sync` fails on it and prints nothing) is made by hand as a merge commit on a pull request from `merge-main-X.Y.Z-into-develop`. While a hold is set, that pull request passes with `dev/release-hold fix <pr> <sha> --merge`: it is a candidate change, so the candidate's checks run again on its new head. It does not wait for `lift`, since the release pull request into `main` would still conflict with the urgent fix until `develop` carries it. Without a hold it is an ordinary pull request, merged with a merge commit.
+    A candidate branch has no merge queue, so this is the path it takes. A refused
+    merge leaves the lock enforced. `--merge` makes a merge commit instead of a
+    squash, so `main` stays a parent of the branch; with a merge queue it is
+    refused, since the queue sets the method.
+- R7's pull request *Release X.Y.Z* goes from `candidate-X.Y.Z` into `main`;
+  the `release` run brings `develop` level with `main` by a merge, since
+  `develop` moved on.
+- `lift` after the release has landed and `develop` carries it, or when the
+  release is called off; then delete `candidate-X.Y.Z`.
+- An urgent `fix-X.Y.Z` (from `main`) does not use the hold: its chain never sets a lock, and its pull request into `main` is not held.
+- An urgent fix's back-merge is the release run's own: `dev/develop-sync` merges `main` into `develop` and pushes it with the deploy key.
+- A conflicting back-merge (`dev/develop-sync` fails on it and prints nothing) is made by hand as a merge commit on a pull request from `merge-main-X.Y.Z-into-develop`, merged with a merge commit.
+- While a candidate is held, an urgent fix that lands on `main` also goes into `candidate-X.Y.Z`, or the release pull request into `main` conflicts with it: a merge commit on a pull request from `merge-main-X.Y.Z-into-candidate`, passed with `fix <pr> <sha> --merge`. It is a candidate change, so the candidate's checks run again on its new head.
 - Tested in `tests/test_release_hold.py` (`gh` replaced by a file-backed fake
-  that refuses an enqueue while the lock is enforced; both merge paths and a
-  head other than `<sha>` are covered).
+  that refuses an enqueue while the lock is enforced; both merge paths, a
+  head other than `<sha>`, a pull request into another branch and a missing
+  branch name are covered).
 
 ## Every pull request into `main`: the marketplace's checks
 
@@ -514,7 +537,7 @@ with (a push to `main` has no pull request text).
 ## Regression on the emulator
 
 Panel QA runs the whole plugin in the sandbox, on the candidate: the head of
-`develop` after the release pull request is merged, by its full SHA:
+`candidate-X.Y.Z`, by its full SHA:
 
 ```bash
 dev/regression <sha>
@@ -567,8 +590,10 @@ The record is a document on the release task:
 - *How checked* is a command or IPC call someone else can repeat.
 - *Evidence* is a screenshot, a log line or a test name, from the sandbox's rig or
   demo mode only.
-- A fail is a GitHub issue, fixed on `develop`, and the row is checked again
-  on the new head. A release does not go with a fail.
+- A fail is a GitHub issue. A fault in the plugin is fixed on
+  `candidate-X.Y.Z` (*The release hold*) and the row is checked again on the
+  new head; a fault in the rig or the regression is fixed on `develop` and the
+  row is run again on the same candidate. A release does not go with a fail.
 - An earlier regression's pass carries forward for unchanged code only when the
   trees are byte-identical (`git rev-parse <sha>^{tree}`) and the scripted suite
   passed on the candidate; otherwise that row is run again.
@@ -652,8 +677,9 @@ maintainer's review.
   request text) until its fix is released.
 
 The verdict is a document on the release task: pass, or findings with file
-and line. Findings are fixed on `develop`; a fix changes the candidate, so the
-changed head is regressed again where the fix reaches.
+and line. Findings are fixed on `candidate-X.Y.Z` (*The release hold*); a fix
+changes the candidate, so the changed head is regressed again where the fix
+reaches.
 
 A FAIL from the Security Specialist rejects the candidate. It is fixed and re-reviewed on the new head, or the release does not happen. Nobody downgrades or waives it; only the owner can.
 
