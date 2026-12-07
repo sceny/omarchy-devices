@@ -373,6 +373,111 @@ sys.stdout.write(text)
         self.assertIn("reviews on %s: 1" % self.HEAD, out)
 
 
+def expression(text, context):
+    """The value of a `${{ }}` expression of the kind a concurrency group uses:
+    context paths, quoted strings, `==`, `!=`, `&&`, `||` and parentheses, with
+    GitHub's falsy values (null, '', false, 0). Anything else raises."""
+    tokens = re.findall(r"\s*('[^']*'|==|!=|&&|\|\||[()]|[\w.-]+)", text)
+    if "".join(tokens).replace(" ", "") != text.replace(" ", ""):
+        raise Unreadable("an expression this reader does not know: %r" % text)
+    tokens = [t.strip() for t in tokens]
+    at = [0]
+
+    def peek():
+        return tokens[at[0]] if at[0] < len(tokens) else None
+
+    def take():
+        at[0] += 1
+        return tokens[at[0] - 1]
+
+    def atom():
+        token = take()
+        if token == "(":
+            value = either()
+            if take() != ")":
+                raise Unreadable("an unclosed parenthesis: %r" % text)
+            return value
+        if token.startswith("'"):
+            return token[1:-1]
+        value = context
+        for part in token.split("."):
+            value = value.get(part) if isinstance(value, dict) else None
+        return value
+
+    def compare():
+        value = atom()
+        while peek() in ("==", "!="):
+            op, other = take(), atom()
+            value = (value == other) == (op == "==")
+        return value
+
+    def both():
+        value = compare()
+        while peek() == "&&":
+            take()
+            other = compare()
+            value = other if value not in (None, "", False, 0) else value
+        return value
+
+    def either():
+        value = both()
+        while peek() == "||":
+            take()
+            other = both()
+            value = value if value not in (None, "", False, 0) else other
+        return value
+
+    value = either()
+    if peek() is not None:
+        raise Unreadable("not read: %r in %r" % (peek(), text))
+    return value
+
+
+class PublicTextConcurrency(unittest.TestCase):
+    """The required public-text check counts every run on the pull request's head,
+    and a cancelled run stays red beside the one that passed: a review posted while
+    the push's run is going cancelled it. A run on the head (its push, an edit, a
+    review, a review comment) never shares a concurrency group, so none is ever
+    cancelled; a comment or an issue run, on the default branch's commit, still
+    cancels the older run on its number."""
+
+    PR = 7
+
+    def group(self, event, run_id, payload):
+        with open(os.path.join(WORKFLOWS, "public-text.yml")) as handle:
+            tree = load(handle.read(), "public-text.yml")
+        template = tree["concurrency"]["group"]
+        context = {"github": {"event_name": event, "run_id": run_id, "event": payload}}
+        return re.sub(r"\$\{\{(.*?)\}\}", lambda m: str(expression(m.group(1), context) or ""), template)
+
+    def head_runs(self):
+        pull = {"pull_request": {"number": self.PR, "head": {"sha": "a" * 40}}}
+        return [(event, pull) for event in ("pull_request", "pull_request_review", "pull_request_review_comment")
+                for _ in range(2)]
+
+    def test_no_run_on_the_head_shares_a_group(self):
+        events = self.head_runs() + [("issue_comment", {"issue": {"number": self.PR}}),
+                                     ("issues", {"issue": {"number": self.PR}}),
+                                     ("merge_group", {}), ("push", {})]
+        groups = [self.group(event, 1000 + n, payload) for n, (event, payload) in enumerate(events)]
+        for n, (event, _) in enumerate(self.head_runs()):
+            with self.subTest(event=event, run=n):
+                others = groups[:n] + groups[n + 1:]
+                self.assertNotIn(groups[n], others, "a %s run shares its group and can be cancelled" % event)
+
+    def test_a_newer_comment_cancels_the_older(self):
+        comment = {"issue": {"number": self.PR}}
+        self.assertEqual(self.group("issue_comment", 1, comment), self.group("issue_comment", 2, comment))
+        self.assertEqual(self.group("issues", 1, comment), self.group("issues", 2, comment))
+
+    def test_the_reader_knows_the_expression(self):
+        context = {"github": {"event_name": "issue_comment", "event": {"issue": {"number": 3}}}}
+        self.assertEqual(expression(" github.event_name == 'issue_comment' && 'c-' || '' ", context), "c-")
+        self.assertEqual(expression("(github.event.pull_request.number || github.event.issue.number)", context), 3)
+        with self.assertRaises(Unreadable):
+            expression("format('{0}', github.run_id)", context)
+
+
 class DevelopNotice(unittest.TestCase):
     """The notice's issue names each failing rule and where it is, never the text
     it matched: the checker's output in CI does not print the match, and the
