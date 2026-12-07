@@ -96,7 +96,7 @@ class Workflow(unittest.TestCase):
             if name == "counting-review.yml" or not name.endswith((".yml", ".yaml")):
                 continue
             workflow = read(".github", "workflows", name)
-            self.assertIsNone(re.search(r"^ {2,4}(counting-review:|name: counting-review$)", workflow, re.M),
+            self.assertIsNone(re.search(r"""^ {2,4}(?:(["']?)counting-review\1 *:|name: *(["']?)counting-review\2 *(?:#.*)?$)""", workflow, re.M),
                               "%s declares a job named counting-review" % name)
 
     def test_a_run_whose_review_counts_re_runs_the_failed_runs_on_the_head(self):
