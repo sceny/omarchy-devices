@@ -770,12 +770,14 @@ one only with the owner.
 - **Every pull request body and every review starts with its session line:**
   `<!-- session:<name> -->` as the first line. Every pull request and review
   here is posted under one GitHub login, so the login does not tell them
-  apart; the line names the session that wrote it. A review without that line
-  does not count.
+  apart; the line names the session that wrote it. A review's first non-blank
+  line after the session line is its verdict, exactly `**Approved.**` or
+  `**Changes requested.**`; a review with any other line there, or none, does
+  not count.
 - **A pull request goes into `develop` only on a review that counts:** by a
   session other than its own, submitted after the head's last commit, on the
-  head that merges. A push after the review voids it; a pull request's own
-  reviews never count. The `counting-review` check enforces this
+  head that merges, with the verdict `**Approved.**`. A push after the review
+  voids it; a pull request's own reviews never count. The `counting-review` check enforces this
   (`dev/counting-review-check`, run by `.github/workflows/counting-review.yml`),
   and it is required on `develop`, so `gh pr merge` is refused without a green
   run on the head. A run whose review counts re-runs the head's red runs of
