@@ -242,6 +242,50 @@ class PhonePairAfterColdBegin(Bash, unittest.TestCase):
             self.assertNotIn(grant, body)
 
 
+class PairWaitsForTheDataLink(Bash, unittest.TestCase):
+    """The redirect into the phone lands on eth0, which has no address until the
+    emulator's data call: discovery starts only once it has one (SCE-3310)."""
+
+    def pair(self, up_after):
+        calls = os.path.join(self.tmp, "calls")
+        out = self.bash(self.session() + textwrap.dedent(f"""\
+            RIG_PHONE_DATA_TIMEOUT=1
+            sleep() {{ :; }}
+            rig_adb_shell() {{
+              printf 'adb shell %s\\n' "$*" >>{calls}
+              (($(grep -c '^adb shell' {calls}) >= {up_after})) && printf '    inet 10.0.2.15/24 brd 10.0.2.255 scope global eth0\\n'
+              return 0
+            }}
+            rig_adb() {{ printf 'adb %s\\n' "$*" >>{calls}; echo logcat-text; }}
+            kdeconnect-cli() {{
+              printf 'kdeconnect-cli %s\\n' "$*" >>{calls}
+              [[ $* == "--list-devices --id-only" ]] && echo phone-id
+              [[ $* == --list-devices ]] && echo "- phone: phone-id (paired and reachable)"
+              return 0
+            }}
+            : >{calls}
+            rig_kdc_pair
+            """))
+        with open(calls) as f:
+            return out, f.read().splitlines()
+
+    def test_discovery_starts_once_eth0_has_its_address(self):
+        out, calls = self.pair(up_after=3)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        first_cli = next(i for i, c in enumerate(calls) if c.startswith("kdeconnect-cli"))
+        self.assertEqual(calls[:first_cli], ["adb shell ip -4 addr show dev eth0"] * 3)
+        self.assertIn("mobile data up (10.0.2.15 on eth0)", out.stderr)
+        self.assertIn("already paired", out.stderr)
+
+    def test_no_data_link_fails_by_name_and_keeps_the_phone_log(self):
+        out, calls = self.pair(up_after=10**9)
+        self.assertNotEqual(out.returncode, 0)
+        self.assertIn("mobile data did not come up", out.stderr)
+        self.assertFalse(any(c.startswith("kdeconnect-cli") for c in calls), calls)
+        self.assertIn("adb -s emulator-5554 logcat -d -b all -v time", calls)
+        self.assertIn("phone-logcat.log", out.stderr)
+
+
 class ColdStatus(Bash, unittest.TestCase):
     """`cold status` reports a warm rig; it is not a failure."""
 

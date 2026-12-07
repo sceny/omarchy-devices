@@ -22,6 +22,9 @@ RIG_ADB_PORT=5037
 RIG_EMU_PORT=5554
 RIG_AVD_NAME=rig
 RIG_PHONE_BOOT_TIMEOUT=240
+# The emulator's mobile data link (eth0): the UDP redirect lands on this address.
+RIG_EMU_DATA_ADDR=10.0.2.15
+RIG_PHONE_DATA_TIMEOUT=240
 
 RIG_IN_NS=()
 RIG_NETNS_PID=""
@@ -279,6 +282,28 @@ rig_emulator_wait_boot() {
   rig_ok "emulator booted ($(rig_adb_shell getprop ro.product.model | tr -d '\r'), Android $(rig_adb_shell getprop ro.build.version.release | tr -d '\r'))"
 }
 
+rig_emulator_wait_data() {
+  # The UDP redirect into the phone delivers to eth0, the emulated mobile data
+  # link. eth0 has no address until Android sets up its data call, which comes
+  # well after boot_completed and later still on a loaded host; until then every
+  # identity the daemon sends is dropped and the phone never answers.
+  local deadline=$((SECONDS + RIG_PHONE_DATA_TIMEOUT))
+  while ((SECONDS < deadline)); do
+    if rig_adb_shell ip -4 addr show dev eth0 2>/dev/null | grep -q "inet $RIG_EMU_DATA_ADDR/"; then
+      rig_ok "emulator's mobile data up ($RIG_EMU_DATA_ADDR on eth0)"
+      return 0
+    fi
+    sleep 2
+  done
+  rig_phone_logcat
+  rig_die "the emulator's mobile data did not come up in ${RIG_PHONE_DATA_TIMEOUT}s, so nothing reaches its KDE Connect (see $RIG_LOGS/phone-logcat.log)"
+}
+
+rig_phone_logcat() {
+  # The phone's side of a failed step, kept with the rig's logs.
+  rig_adb -s "emulator-$RIG_EMU_PORT" logcat -d -b all -v time >"$RIG_LOGS/phone-logcat.log" 2>&1
+}
+
 # ------------------------------------------------------------ KDE Connect app ----
 
 rig_kdc_apk() {
@@ -379,7 +404,8 @@ rig_kdcd_config() {
   # The daemon drops identity packets that come from a local address, and the
   # emulator's host loopback looks local. So discovery runs the other way: the
   # daemon sends its identity to 127.0.0.1:1716, which the emulator redirects
-  # into the phone, and the phone connects back to its host (10.0.2.2:1716).
+  # into the phone (its mobile data link, once that is up: rig_emulator_wait_data),
+  # and the phone connects back to its host (10.0.2.2:1716).
   cat >"$dir/config" <<CONF
 [General]
 customDevices=127.0.0.1
@@ -456,7 +482,9 @@ rig_phone_tap_text() {
 rig_kdc_pair() {
   # Pair the rig's daemon with the emulator's app and accept on the phone. The
   # phone side is driven through its own screen, as a person would.
-  local id="" deadline=$((SECONDS + 90))
+  local id="" deadline
+  rig_emulator_wait_data
+  deadline=$((SECONDS + 90))
   while ((SECONDS < deadline)); do
     id=$(rig_kdc_devices --list-devices | head -n1)
     [[ -n $id ]] && break
@@ -464,7 +492,10 @@ rig_kdc_pair() {
     kdeconnect-cli --refresh >/dev/null 2>&1
     sleep 3
   done
-  [[ -n $id ]] || rig_die "the emulator's KDE Connect never showed up (see $RIG_LOGS/kdeconnectd.log)"
+  if [[ -z $id ]]; then
+    rig_phone_logcat
+    rig_die "the emulator's KDE Connect never showed up (see $RIG_LOGS/kdeconnectd.log and $RIG_LOGS/phone-logcat.log)"
+  fi
   rig_state_set phone_device_id "$id"
   if kdeconnect-cli --list-devices 2>/dev/null | grep -q "$id.*paired and reachable"; then
     rig_ok "already paired with the emulator ($id)"
