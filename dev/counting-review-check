@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The rule that a pull request goes into develop only on a review that counts.
 
-AGENTS.md (Checks) defines the review: posted on the head that merges, submitted
+AGENTS.md (Workflow) defines the review: posted on the head that merges, submitted
 after that head's last commit, by a session other than the pull request's. A
 session is the first line of a body or a review, `<!-- session:<name> -->`. Every
 pull request and review here is posted under one login, so the login does not
