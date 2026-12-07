@@ -1630,12 +1630,30 @@ class BuildContext(unittest.TestCase):
         os.chmod(os.path.join(bin_dir, "pgrep"), 0o755)
         self.path = bin_dir + os.pathsep + os.environ.get("PATH", "/usr/bin:/bin")
 
-    def run_sandbox(self, command, build="return 1", pgrep="", external="aaa111 Storage\\nbbb222 Up\\n", containers=""):
+    # The allocator: MH_MODE grant (sandbox:image's 4 GiB), busy, or a bind it refuses.
+    MACHINE_HOST = r"""#!/bin/bash
+echo "$*" >>"$MH_LOG"
+case "$1 $2 $MH_MODE" in
+"lease acquire busy") echo "machine-host: queued: slots, position 1" >&2; exit 75 ;;
+"lease acquire "*) echo "l-1796600000-0a1b2c 4" ;;
+"lease bind unbound") echo "machine-host: unknown lease $3" >&2; exit 2 ;;
+esac
+exit 0
+"""
+
+    def run_sandbox(self, command, build="return 1", pgrep="", external="aaa111 Storage\\nbbb222 Up\\n", containers="", mh="grant", slice="slice_check() { :; }"):
         # A dev session's container is Up; a build's working container is Storage.
         # ps --external lists both; plain ps lists podman's own containers only.
+        mh_bin = os.path.join(self.tmp, "machine-host")
+        if not os.path.exists(mh_bin):
+            with open(mh_bin, "w") as f:
+                f.write(self.MACHINE_HOST)
+            os.chmod(mh_bin, 0o755)
         script = (
             f'source "{os.path.join(self.repo, "dev", "sandbox")}"\n'
             "require_tools() { :; }\n"
+            "on_base() { :; }\n"
+            f"{slice}\n"
             "pm() {\n"
             '  echo "$*" >>"$PM_LOG"\n'
             '  case "$1" in\n'
@@ -1645,8 +1663,16 @@ class BuildContext(unittest.TestCase):
             "}\n"
             f"{command}\n"
         )
-        env = {"SANDBOX_MACHINE_HOST": ALLOCATOR, "PATH": self.path, "HOME": self.tmp, "SANDBOX_STATE": self.state, "PM_LOG": self.log, "FAKE_PGREP": pgrep, "FAKE_EXTERNAL": external, "FAKE_CONTAINERS": containers}
+        env = {"SANDBOX_MACHINE_HOST": mh_bin, "PATH": self.path, "HOME": self.tmp, "SANDBOX_STATE": self.state, "PM_LOG": self.log, "FAKE_PGREP": pgrep, "FAKE_EXTERNAL": external, "FAKE_CONTAINERS": containers,
+               "MH_LOG": os.path.join(self.tmp, "mh.log"), "MH_MODE": mh}
         return subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=60, env=env)
+
+    def allocator(self):
+        path = os.path.join(self.tmp, "mh.log")
+        if not os.path.exists(path):
+            return []
+        with open(path) as f:
+            return f.read().splitlines()
 
     def pm_calls(self):
         if not os.path.exists(self.log):
@@ -1684,6 +1710,50 @@ class BuildContext(unittest.TestCase):
         calls = self.pm_calls()
         first_build = next(i for i, c in enumerate(calls) if c.startswith("build "))
         self.assertIn("rm -f aaa111", calls[:first_build], calls)
+
+    def test_a_build_holds_one_sandbox_image_lease_and_every_step_runs_in_its_scope(self):
+        r = self.run_sandbox("cmd_build --ref HEAD --profile devices", build="return 0")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        calls = self.allocator()
+        self.assertEqual(len(calls), 3, calls)
+        self.assertRegex(calls[0], r"^lease acquire --class sandbox:image --workload build devices --holder-pid \d+ --tree \S+@\S+$")
+        self.assertEqual(calls[1], "lease bind l-1796600000-0a1b2c --scope sceny-sandbox-build-l-1796600000-0a1b2c.scope")
+        self.assertEqual(calls[2], "lease release l-1796600000-0a1b2c")
+        builds = [c for c in self.pm_calls() if c.startswith("build ")]
+        self.assertEqual(len(builds), 2, "the base, then the profile")
+        for b in builds:
+            self.assertIn("--memory 4096m --memory-swap 4096m --cgroup-parent sandbox.slice:sceny-sandbox-build:l-1796600000-0a1b2c ", b)
+
+    def test_a_run_that_builds_first_builds_under_the_runs_lease(self):
+        r = self.run_sandbox('SB_LEASE=l-1796600000-0d0d0d SB_LEASE_GIB=8 build_images "$(git -C "$SB_REPO_ROOT" rev-parse HEAD)" devices', build="return 0")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.allocator(), ["lease bind l-1796600000-0d0d0d --scope sceny-sandbox-build-l-1796600000-0d0d0d.scope"])
+        for b in [c for c in self.pm_calls() if c.startswith("build ")]:
+            self.assertIn("--memory 8192m --memory-swap 8192m --cgroup-parent sandbox.slice:sceny-sandbox-build:l-1796600000-0d0d0d ", b)
+
+    def test_a_busy_allocator_stops_the_build_before_anything_is_built(self):
+        r = self.run_sandbox("cmd_build --ref HEAD --profile devices", build="return 0", mh="busy")
+        self.assertEqual(r.returncode, 75, r.stdout + r.stderr)
+        self.assertIn("build: no sandbox:image lease from the allocator: queued: slots, position 1", r.stderr)
+        self.assertEqual(self.pm_calls(), [])
+
+    def test_a_lease_that_cannot_be_bound_builds_nothing_and_is_given_back(self):
+        r = self.run_sandbox("cmd_build --ref HEAD --profile devices", build="return 0", mh="unbound")
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertIn("was not bound to its scope sceny-sandbox-build-l-1796600000-0a1b2c.scope", r.stderr)
+        self.assertFalse([c for c in self.pm_calls() if c.startswith("build ")])
+        self.assertEqual(self.allocator()[-1], "lease release l-1796600000-0a1b2c")
+
+    def test_a_build_refuses_unless_the_slice_is_loaded(self):
+        fake = os.path.join(self.tmp, "no-slice")
+        os.makedirs(fake)
+        with open(os.path.join(fake, "systemctl"), "w") as f:
+            f.write("#!/bin/sh\necho not-found\n")
+        os.chmod(os.path.join(fake, "systemctl"), 0o755)
+        r = self.run_sandbox("cmd_build --ref HEAD --profile devices", build="return 0", slice=f'PATH="{fake}:$PATH"')
+        self.assertNotEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("sandbox.slice is not loaded", r.stderr)
+        self.assertEqual((self.allocator(), self.pm_calls()), ([], []))
 
     def test_nothing_is_removed_while_a_podman_build_of_this_store_runs(self):
         self.leave_a_killed_build()
@@ -2796,7 +2866,8 @@ class CgroupParent(unittest.TestCase):
             text = f.read()
         launches = re.findall(r"--memory [^ ]+", text)
         self.assertGreaterEqual(len(launches), 5)
-        self.assertEqual(text.count('--cgroup-parent "$SB_CGROUP"'), len(launches))
+        # A build's steps: the slice's scope of its lease (slice:prefix:name).
+        self.assertEqual(text.count('--cgroup-parent "$SB_CGROUP"') + text.count('--cgroup-parent "$SB_CGROUP:sceny-sandbox-build:$lease"'), len(launches))
 
 
 class SliceAndRigs(unittest.TestCase):

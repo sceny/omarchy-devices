@@ -95,7 +95,11 @@ memory the host gives the sandbox, and never below the largest class limit below
 allocator (`~/.local/share/machine-host/bin/machine-host`), before it starts, and gives it
 back when it ends: a `run` one `sandbox:device` lease (a rig or script step) or
 `sandbox:unit` (tests only) for all its units, a session `sandbox:session` for its TTL, a
-helper container (pictures, a video, the pin check) `sandbox:helper`. The container's
+helper container (pictures, a video, the pin check) `sandbox:helper`, a `build`
+`sandbox:image` for every step of every image (a `run` that builds first, its run's
+lease). A build's steps run in one scope in `sandbox.slice`,
+`sceny-sandbox-build-<lease id>.scope`, bound to the lease before the first step, so the
+allocator meters the build and names it in a kill. The container's
 memory is the lease's limit (`dev/sandbox status` lists them). A busy allocator stops the
 start with its reason and exit 75 (`dev start --wait` waits in its queue first); no
 allocator, or a refusal, exit 69. `/tmp` is a tmpfs charged to the same memory: beside the
