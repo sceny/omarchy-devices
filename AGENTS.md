@@ -767,6 +767,24 @@ one only with the owner.
   `gh pr review <n> --comment --body …`, not `gh pr comment`. Until `main`
   carries `public-text.yml`, only a review starts `public-text` on the pull
   request's head before the merge; a plain comment is first read after it.
+- **Every pull request body and every review starts with its session line:**
+  `<!-- session:<name> -->` as the first line. Every pull request and review
+  here is posted under one GitHub login, so the login does not tell them
+  apart; the line names the session that wrote it. A review without that line
+  does not count.
+- **A pull request goes into `develop` only on a review that counts:** by a
+  session other than its own, submitted after the head's last commit, on the
+  head that merges. A push after the review voids it; a pull request's own
+  reviews never count. The `counting-review` check enforces this
+  (`dev/counting-review-check`, run by `.github/workflows/counting-review.yml`),
+  and it is required on `develop`, so `gh pr merge` is refused without a green
+  run on the head. To read the rule by hand:
+
+  ```sh
+  gh api repos/sceny/omarchy-devices/pulls/<n>/reviews --jq '.[]|[.submitted_at,.commit_id,(.body|split("\n")[0])]'
+  gh pr view <n> --json body,headRefOid --jq '[(.body|split("\n")[0]),.headRefOid]'
+  ```
+
 - **Contributor code runs only after the owner has read about it and
   approved it, head by head.** Contributor code is any commit not written
   by the owner or a Sceny agent: a fork's pull request, an outside
