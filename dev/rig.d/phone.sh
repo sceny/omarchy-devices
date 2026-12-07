@@ -923,16 +923,75 @@ rig_phone_clipboard_is_not() {
 
 rig_copy_here() { printf '%s' "$1" | wl-copy >/dev/null 2>&1; }
 
-rig_phone_auto_share_off() {
-  # The clipboard plugin's own setting, in its config file beside the device's
-  # plugin list. Not isAutoShareDisabled: KDE Connect reports it true while
-  # sendPassword is off, with autoShare on and every other copy leaving.
+rig_phone_clipboard_config() {
+  # The clipboard plugin's own config file for the phone, beside the device's
+  # plugin list.
   local plugins
   plugins=$(busctl --user call org.kde.kdeconnect "/modules/kdeconnect/devices/$(rig_phone_id)" \
     org.kde.kdeconnect.device pluginsConfigFile 2>/dev/null) || return 1
   plugins=${plugins#s \"}
   plugins=${plugins%\"}
-  grep -qx 'autoShare=false' "${plugins%/*}/kdeconnect_clipboard/config"
+  printf '%s\n' "${plugins%/*}/kdeconnect_clipboard/config"
+}
+
+rig_phone_auto_share_off() {
+  # The clipboard plugin's own setting, in its file. Not isAutoShareDisabled:
+  # KDE Connect reports it true while sendPassword is off, with autoShare on
+  # and every other copy leaving.
+  local config
+  config=$(rig_phone_clipboard_config) || return 1
+  grep -qx 'autoShare=false' "$config"
+}
+
+rig_phone_clipboard_reload() {
+  # The plugin reads its file only as it loads: turned off and on, as the
+  # bridge's start_clipboard_again does, the live plugin runs what the file
+  # says. Done when its object is back on the bus.
+  local dev
+  dev=/modules/kdeconnect/devices/$(rig_phone_id)
+  busctl --user call org.kde.kdeconnect "$dev" org.kde.kdeconnect.device \
+    setPluginEnabled sb kdeconnect_clipboard false || return 1
+  sleep 0.5
+  busctl --user call org.kde.kdeconnect "$dev" org.kde.kdeconnect.device \
+    setPluginEnabled sb kdeconnect_clipboard true || return 1
+  local tries=40
+  while ((tries--)); do
+    busctl --user introspect org.kde.kdeconnect "$dev/clipboard" >/dev/null 2>&1 && return 0
+    sleep 0.25
+  done
+  echo "the clipboard plugin's object did not come back on $dev/clipboard"
+  return 1
+}
+
+rig_phone_auto_share_on() {
+  # The user's own choice, as a user makes it: autoShare=true in the file,
+  # read by the live plugin. The file as it was is kept for
+  # rig_phone_auto_share_restore.
+  local config
+  config=$(rig_phone_clipboard_config) || return 1
+  cp -p "$config" "$RIG_SESSION/clipboard-config.saved" || return 1
+  sed -i '/^autoShare=/d' "$config"
+  if grep -qx '\[General\]' "$config"; then
+    sed -i '0,/^\[General\]$/s//[General]\nautoShare=true/' "$config"
+  else
+    sed -i '1i [General]\nautoShare=true' "$config"
+  fi
+  grep -qx 'autoShare=true' "$config" || {
+    echo "autoShare=true did not go into $config"
+    return 1
+  }
+  cat "$config"
+  rig_phone_clipboard_reload
+}
+
+rig_phone_auto_share_restore() {
+  # The file as rig_phone_auto_share_on found it, read by the live plugin.
+  local config
+  config=$(rig_phone_clipboard_config) || return 1
+  [[ -f $RIG_SESSION/clipboard-config.saved ]] || return 1
+  mv "$RIG_SESSION/clipboard-config.saved" "$config" || return 1
+  cat "$config"
+  rig_phone_clipboard_reload
 }
 
 rig_phone_clipboard_send() { rig_bridge_ns clipboard "$(rig_phone_id)"; }

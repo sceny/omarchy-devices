@@ -393,17 +393,25 @@ rig_check_clipboard() {
   # with auto-share off it must not reach the phone by itself, then the
   # Clipboard shortcut's send must bring it. The send is the positive
   # control: it proves the daemon saw the copy, so the first check is not
-  # passing on a daemon that sees no clipboard at all.
+  # passing on a daemon that sees no clipboard at all. The plugin reads its
+  # file only as it loads, so it is reloaded before each copy and runs what
+  # the file says; with auto-share on (the negative control) a copy reaches
+  # the phone with no send, so copy-stays-here can fail.
   [[ -n ${RIG_NETNS_PID:-} ]] || {
     rig_warn "no phone in this rig (--no-phone); the clipboard checks are skipped"
     return 0
   }
   rig_say "Clipboard"
-  local marker="rig-clip-$RANDOM$RANDOM-$SECONDS"
+  local marker="rig-clip-$RANDOM$RANDOM-$SECONDS" shared="rig-clip-shared-$RANDOM$RANDOM-$SECONDS"
   rig_assert_eventually clipboard-auto-share-off 60 "the plugin did not turn KDE Connect's auto-share off for the phone" \
     rig_phone_auto_share_off
   rig_assert clipboard-phone-reads "the phone's clipboard cannot be read" \
     rig_phone_clipboard
+  rig_record clipboard-auto-share-on 0 rig_phone_auto_share_on
+  rig_copy_here "$shared"
+  rig_assert_eventually clipboard-shared-copy-arrives 20 "with auto-share on, a copy made here did not reach the phone, so copy-stays-here cannot fail" \
+    rig_phone_clipboard_is "$shared"
+  rig_record clipboard-auto-share-restored 0 rig_phone_auto_share_restore
   rig_copy_here "$marker"
   sleep 10
   rig_assert clipboard-copy-stays-here "a copy made here reached the phone with no send" \
