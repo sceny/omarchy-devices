@@ -161,7 +161,7 @@ update rule on `develop`.
 ```bash
 RELEASE_HOLD_BASE=develop dev/release-hold install   # once: the lock, disabled
 dev/release-hold set                                  # hold: enforce the lock
-dev/release-hold fix <pr>                             # merge one pull request through the hold
+dev/release-hold fix <pr> <sha>                       # merge one pull request through the hold
 dev/release-hold lift                                 # release hold off: disable the lock
 dev/release-hold status                               # lock, and the develop merge queue
 ```
@@ -169,15 +169,23 @@ dev/release-hold status                               # lock, and the develop me
 - `install` creates the lock disabled and refuses to change one that exists.
   `set` refuses without it.
 - Set the hold before the release-prepare pull request lands, and land that
-  pull request with `fix <pr>`. Candidate fixes go in only with `fix <pr>`.
-- `fix <pr>` lifts the lock, enqueues the named pull request, waits for it to
-  merge, and enforces the lock again. It refuses while another pull request is
-  queued on `develop` and stops when one enters during the wait; a pull request
-  that does not merge leaves the lock enforced.
+  pull request with `fix <pr> <sha>`. Candidate fixes go in only with `fix <pr> <sha>`.
+  `<sha>` is the full head the review read.
+- `fix <pr> <sha>` refuses any other head before it lifts the lock. It then lifts
+  the lock, merges the pull request at `<sha>` and enforces the lock again, whatever
+  the outcome. The merge depends on whether `develop` has a merge queue:
+  - With a merge queue, it enqueues the pull request with `expectedHeadOid` set to
+    `<sha>`, waits for it to merge, and refuses while another pull request is queued.
+    It stops when one enters during the wait and removes both from the queue. A pull
+    request that does not merge leaves the lock enforced.
+  - Without one, it squash-merges the pull request with `--match-head-commit <sha>`.
+    `develop` has no merge queue, so this is the path it takes. A refused merge
+    leaves the lock enforced.
 - `lift` after the release has landed and `develop` is level with `main`, or
   when the release is called off.
 - Tested in `tests/test_release_hold.py` (`gh` replaced by a file-backed fake
-  that refuses an enqueue while the lock is enforced).
+  that refuses an enqueue while the lock is enforced; both merge paths and a
+  head other than `<sha>` are covered).
 
 ## Every pull request into `main`: the marketplace's checks
 
