@@ -145,6 +145,38 @@ class CommitBase(unittest.TestCase):
         self.assertIn("https://example.invalid/pull/9", out)
 
 
+class Anonymous(unittest.TestCase):
+    def sent_for(self, token):
+        sent = []
+
+        class Response(io.BytesIO):
+            headers = {}
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+        def fake_urlopen(request, timeout):
+            sent.append(request)
+            return Response(b"{}")
+
+        saved = module.urllib.request.urlopen
+        module.urllib.request.urlopen = fake_urlopen
+        try:
+            module.api("/repos/sceny/omarchy-devices/pulls/1", token)
+        finally:
+            module.urllib.request.urlopen = saved
+        return sent[0]
+
+    def test_without_a_token_no_authorization_header_is_sent(self):
+        self.assertIsNone(self.sent_for(None).get_header("Authorization"))
+
+    def test_with_a_token_it_is_sent_as_a_bearer(self):
+        self.assertEqual(self.sent_for("t0k").get_header("Authorization"), "Bearer t0k")
+
+
 class QueueBranch(unittest.TestCase):
     def test_pull_request_number_from_the_group_ref(self):
         event = {"merge_group": {
