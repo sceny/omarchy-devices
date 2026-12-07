@@ -435,7 +435,11 @@ cmd_status() {
     printf '  rig         %s\n' "$RIG_ID"
     printf '  plugin      %s\n' "$(rig_state_get plugin_id || echo "$RIG_PLUGIN_ID")"
     printf '  source      %s\n' "$(rig_state_get source || echo '?')"
-    printf '  owner       %s pid %s\n' "$(rig_state_get owner_name || echo '-')" "$(rig_state_get owner_pid || echo none)"
+    if [[ -n $(rig_state_get owner_pid) ]]; then
+      printf '  owner       %s pid %s\n' "$(rig_state_get owner_name || echo '-')" "$(rig_state_get owner_pid)"
+    else
+      printf '  owner       none (only the TTL ends it)\n'
+    fi
     printf '  lease       %s, ttl %s\n' "$(rig_lease_state "$RIG_SESSION")" "$(rig_fmt_duration "$(rig_state_get ttl || echo 0)")"
     printf '  session     %s\n' "$RIG_SESSION"
     printf '  sandbox     HOME=%s\n' "$RIG_HOME"

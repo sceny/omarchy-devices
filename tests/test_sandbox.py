@@ -620,7 +620,64 @@ class DevSide(unittest.TestCase):
     def test_up_takes_no_phone(self):
         with open(DEVSIDE) as f:
             text = f.read()
-        self.assertIn('exec dev/rig up "${phone[@]}" --owner none', text)
+        self.assertIn('exec dev/rig up "${phone[@]}" "${bare[@]}" --owner none', text)
+
+
+class DevSideRigUp(unittest.TestCase):
+    """`dev rig up` in a session: every process above it is a wrapper that ends
+    when `up` returns, so an owner resolved from them reaps the rig at once."""
+
+    def stub(self, rigs=""):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        src = tmp.name
+        os.makedirs(os.path.join(src, "dev"))
+        self.log = os.path.join(src, "args")
+        with open(os.path.join(src, "dev", "rig"), "w") as f:
+            f.write("#!/bin/bash\n"
+                    f"if [[ $1 == ps ]]; then printf '{{\"rigs\":[%s]}}\\n' '{rigs}'; exit 0; fi\n"
+                    f'printf "%s\\n" "$*" >>{self.log}\n')
+        os.chmod(os.path.join(src, "dev", "rig"), 0o755)
+        return src
+
+    def run_verb(self, src, *args):
+        return subprocess.run(["bash", DEVSIDE, *args], capture_output=True, text=True, timeout=30,
+                              env={"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "DEVSIDE_SRC": src})
+
+    def calls(self):
+        with open(self.log) as f:
+            return f.read().splitlines()
+
+    def test_rig_up_with_no_owner_gets_owner_none(self):
+        src = self.stub()
+        r = self.run_verb(src, "rig", "up", "--bare", "--no-phone")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.calls(), ["up --bare --no-phone --owner none"])
+
+    def test_an_owner_given_is_kept(self):
+        src = self.stub()
+        r = self.run_verb(src, "rig", "up", "--owner", "123", "--ttl", "60")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.calls(), ["up --owner 123 --ttl 60"])
+
+    def test_a_second_rig_is_refused(self):
+        src = self.stub(rigs='{"id":"r1"}')
+        r = self.run_verb(src, "rig", "up")
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("already has a rig (r1)", r.stderr)
+        self.assertFalse(os.path.exists(self.log))
+
+    def test_other_verbs_go_to_the_sessions_rig(self):
+        src = self.stub(rigs='{"id":"r1"}')
+        r = self.run_verb(src, "rig", "status")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.calls(), ["--rig r1 status"])
+
+    def test_up_takes_bare(self):
+        src = self.stub()
+        r = self.run_verb(src, "up", "--bare", "--no-phone", "600")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.calls(), ["up --no-phone --bare --owner none --ttl 600"])
 
 
 class TreeTar(unittest.TestCase):

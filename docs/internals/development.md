@@ -360,7 +360,8 @@ dev/rig ps | reap | verify-clean | logs <name> | exec -- <cmd> | selftest
 
 The session's rig has no owner process: it ends with `dev stop` or its TTL, and
 `dev rig` addresses it for you. `dev/sandbox dev up` starts it (about 2 to 4
-minutes).
+minutes; `--bare` for no plugin installed). `dev rig up` gets `--owner none` too
+unless it names one: every process above it ends when `up` returns.
 
 **The phone.** A headless emulator (`emulator -no-window`, API 34 x86_64 Google
 APIs image, KVM) started and deleted by the rig, with the pinned KDE Connect
