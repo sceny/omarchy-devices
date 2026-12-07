@@ -916,7 +916,7 @@ run in order; the detail, the checklist and the record templates are in
   <pr>`. `dev/release-hold lift` runs after the release has landed and
   `develop` is level with `main`, or when the release is called off.
 - **An urgent fix does not use the hold** (`fix-X.Y.Z` from `main`): its chain never sets the lock, and its pull request into `main` is not held.
-- **An urgent fix's back-merge** of `main` into `develop` is refused while a hold is set, so it goes through `dev/release-hold fix <pr>`, as a candidate fix does; with no hold set, it merges as usual.
+- **An urgent fix's back-merge** needs no pull request while a hold is set: the `release` run brings `develop` level with `main` (`dev/develop-sync`, a merge commit), pushed with the deploy key, which the lock lets through. `dev/release-hold fix` is not used for it (it squash-merges). If that sync conflicts, the back-merge waits for `lift`, as a hand-made one would.
 
 0. **Check the freeze** with `dev/release-prepare --check-freeze` (*Workflow*).
    A marketplace issue still open means `main` is frozen: say so and release
