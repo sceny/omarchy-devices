@@ -9,6 +9,7 @@ the reason on every other.
 import importlib.machinery
 import importlib.util
 import os
+import re
 import subprocess
 import sys
 import unittest
@@ -88,6 +89,15 @@ class Workflow(unittest.TestCase):
     def test_the_job_is_named_as_the_required_context_on_develop(self):
         self.assertIn("\njobs:\n  counting-review:\n",
                       read(".github", "workflows", "counting-review.yml"))
+
+    def test_no_other_workflow_names_a_job_counting_review(self):
+        folder = os.path.join(ROOT, ".github", "workflows")
+        for name in sorted(os.listdir(folder)):
+            if name == "counting-review.yml" or not name.endswith((".yml", ".yaml")):
+                continue
+            workflow = read(".github", "workflows", name)
+            self.assertIsNone(re.search(r"^ {2,4}(counting-review:|name: counting-review$)", workflow, re.M),
+                              "%s declares a job named counting-review" % name)
 
     def test_a_run_whose_review_counts_re_runs_the_failed_runs_on_the_head(self):
         workflow = read(".github", "workflows", "counting-review.yml")
