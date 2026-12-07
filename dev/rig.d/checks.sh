@@ -379,6 +379,10 @@ rig_check_devices() {
   rig_bridge_ns screen-close "$(rig_phone_id)" >/dev/null 2>&1
   rig_assert_eventually devices-screen-closed 30 "the scrcpy window is still open after close" \
     rig_screen_window_gone
+  # The panel's adb QR pairing with the code on stdin (#284): a wrong code is
+  # refused, so a pairing that completes is the QR's code reaching adb pair.
+  rig_record devices-adb-pair-wrong-code-refused 0 rig_adb_qr_pair wrongcode
+  rig_record devices-adb-pair-qr 0 rig_adb_qr_pair
   rig_assert devices-host-phone-untouched "the owner's kdeconnectd, adb or emulator changed" \
     rig_phone_host_unchanged "$RIG_EVIDENCE/host-phone-before.txt"
 }
