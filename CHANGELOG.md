@@ -18,6 +18,7 @@ GitHub release with these notes.
 
 ### Fixes
 
+- **The panel loads on Omarchy 4.6.0**: Omarchy's new `WheelScroll` took the place of the panel's own, and the panel left the bar ([#648](https://github.com/sceny/omarchy-devices/issues/648)).
 - **The shell's own clipboard stall is gone with Qt 6.12.1**: Qt 6.12.1 no longer makes the shell read every new clipboard while a panel has the keyboard (omacom/omarchy#8753); measured with a clipboard owner that never finishes, the shell keeps answering on 6.12.1 and stops on 6.12.0, with the Devices panel or Omarchy's own open. The architecture record and the contributor rules say so; the plugin's own clipboard rules stay as they are.
 - **A gallery file never hangs on a storage that stops answering**: opening, copying or saving a file from the phone gives up with *The device's storage does not answer* once the copy has moved nothing for 20 seconds, instead of leaving its ring spinning ([#536](https://github.com/sceny/omarchy-devices/issues/536)).
 - **The reply field grows without a jump**: a new line no longer scrolls the text up ahead of the field's growing edge, which cut the first line for a moment ([#448](https://github.com/sceny/omarchy-devices/issues/448)).

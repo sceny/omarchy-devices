@@ -4558,7 +4558,7 @@ Panel {
 
       Flickable {
         id: panelFlick
-        WheelScroll { flickable: panelFlick; motion: root.motion }
+        WheelGlide { flickable: panelFlick; motion: root.motion }
         anchors.fill: parent
         // The screen opening: the page gives way to the waiting window.
         opacity: root.screenOpening ? 0 : 1
