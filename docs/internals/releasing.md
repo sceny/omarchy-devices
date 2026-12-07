@@ -183,6 +183,8 @@ dev/release-hold status                               # lock, and the develop me
     leaves the lock enforced.
 - `lift` after the release has landed and `develop` is level with `main`, or
   when the release is called off.
+- An urgent `fix-X.Y.Z` (from `main`) does not use the hold: its chain never sets the lock, and its pull request into `main` is not held.
+- An urgent fix's back-merge is the release run's own: `dev/develop-sync` merges `main` into `develop` and pushes it with the deploy key, which passes the lock, hold set or not.
 - Tested in `tests/test_release_hold.py` (`gh` replaced by a file-backed fake
   that refuses an enqueue while the lock is enforced; both merge paths and a
   head other than `<sha>` are covered).
