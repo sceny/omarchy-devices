@@ -99,7 +99,8 @@
 # container starts and given back when it ends: a run takes one sandbox:device
 # lease (a rig or script step) or sandbox:unit (tests only) for all its units, a
 # session sandbox:session for its TTL, a helper container (pictures, a video, the
-# pin check) sandbox:helper. The container's memory is the lease's limit and /tmp,
+# pin check) sandbox:helper, a build sandbox:image for every step of every image it
+# builds (a run's own build, under its store lock, its run's lease). The container's memory is the lease's limit and /tmp,
 # a tmpfs charged to that memory, is what the limit leaves beside the work
 # (SB_RIG_OWN_GIB, SB_UNIT_OWN_GIB), or with the emulator what it checks for before
 # it boots (SB_EMULATOR_TMP_MIB). A refused or expired lease stops the start
@@ -112,7 +113,8 @@
 # A session holds one rig, and one emulator (dev/rig refuses a second).
 # Every container runs in the sandbox.slice unit of the user's systemd, which
 # holds the memory cap shared by all sandboxes; the run refuses to start while
-# that unit is not loaded.
+# that unit is not loaded. A build's steps run in its scope there,
+# sceny-sandbox-build-<lease id>.scope, which its lease is bound to before the first.
 # SANDBOX_STATE moves the image store (default ~/.local/share/sceny-sandbox); a
 # store moved this way keeps its podman runroot inside itself.
 
@@ -164,6 +166,8 @@ SB_MACHINE_HOST=${SANDBOX_MACHINE_HOST:-$SB_HOME/.local/share/machine-host/bin/m
 SB_CLASSES=${SANDBOX_CLASSES:-$(dirname -- "$SB_MACHINE_HOST")/../classes.json}
 SB_LEASE=""          # the lease a run holds for all its units
 SB_LEASE_GIB=""      # its limit
+SB_BUILD_LEASE=""    # the sandbox:image lease a build holds for every step of every image
+SB_BUILD_GIB=""      # its limit
 SB_UMBRELLA_LEASE="" # hostile-test's one sandbox:selftest lease, used by every run and session it starts
 SB_LIMIT_GIB=""      # a smaller limit asked of the class (hostile-test's memory bomb)
 # Memory a container's work takes beside /tmp, which is a tmpfs charged to the same
@@ -294,6 +298,14 @@ lease_give() { # <lease id>
 
 lease_bind() { # <lease id> <container id>
   "$SB_MACHINE_HOST" lease bind "$1" --container "$2" >/dev/null 2>&1 9>&- 8>&-
+}
+
+# A build's steps are containers podman build makes and names itself, so the lease is
+# bound to the scope they run in (podman's --cgroup-parent slice:prefix:name), before the
+# first: the allocator finds it by name each time a step brings it back.
+build_scope() { printf 'sceny-sandbox-build-%s\n' "$1"; } # <lease id>
+lease_bind_scope() { # <lease id>
+  "$SB_MACHINE_HOST" lease bind "$1" --scope "$(build_scope "$1").scope" >/dev/null 2>&1 9>&- 8>&-
 }
 
 # Binds the lease once podman reports the container running: the allocator finds the
@@ -428,8 +440,17 @@ cmd_build() {
   sha=$(read_ref "$SB_REPO_ROOT" "$ref^{commit}") ||
     die "build: $ref is not a revision of this checkout (read 5 times)"
 
+  slice_check
+  # The lease before the store lock: a build waiting in the allocator's queue holds nothing.
+  lease_take sandbox:image "build $profile" || {
+    local rc=$?
+    fail "build: no sandbox:image lease from the allocator: $TAKEN_PUBLIC"
+    exit "$rc"
+  }
+  SB_BUILD_LEASE=$TAKEN_LEASE SB_BUILD_GIB=$TAKEN_GIB
+  step "lease $SB_BUILD_LEASE (sandbox:image, ${SB_BUILD_GIB} GiB)"
   store_lock_acquire
-  trap 'store_lock_release' EXIT
+  trap 'store_lock_release; lease_give "$SB_BUILD_LEASE"' EXIT
   # A build of develop is a build of GitHub's develop; --ref builds what it names.
   [[ -n $named ]] || develop_current "$profile" "$sha" build "or name the revision with --ref"
   if [[ $profile == all || $profile == paperclipai ]]; then
@@ -515,11 +536,17 @@ clear_stale_builds() {
 
 # The base image, then each profile's (one, or all) on it, from <sha>'s dev/ and,
 # for paperclipai, omarchy-paperclipai's dev/ at <paperclipai sha>. The caller
-# holds the store lock. A subshell: a failure ends the build, not its caller.
+# holds the store lock and a lease: the build's own, or a run's. Every step runs
+# in the lease's scope with its limit. A subshell: a failure ends the build, not
+# its caller.
 build_images() ( # <sha> <devices|paperclipai|all> [paperclipai sha]
-  local sha=$1 profile=$2 pc_sha=${3:-} ctx
+  local sha=$1 profile=$2 pc_sha=${3:-} ctx lease=${SB_BUILD_LEASE:-$SB_LEASE} gib=${SB_BUILD_GIB:-$SB_LEASE_GIB} mem limits
   git -C "$SB_REPO_ROOT" cat-file -e "$sha:dev/sandbox.d/Containerfile" 2>/dev/null ||
     die "build: ${sha:0:12} has no dev/sandbox.d/Containerfile (the sandbox is not in it yet)"
+  [[ -n $lease && -n $gib ]] || die "build: no lease to build under"
+  lease_bind_scope "$lease" || die "build: lease $lease was not bound to its scope $(build_scope "$lease").scope"
+  mem=$(mem_of "$gib")
+  limits=(--memory "$mem" --memory-swap "$mem" --cgroup-parent "$SB_CGROUP:sceny-sandbox-build:$lease")
   # In the store, not $TMPDIR: a build takes longer than some callers' temporary
   # directory lives, and its context gone mid-way fails the later images.
   clear_stale_builds
@@ -541,7 +568,7 @@ build_images() ( # <sha> <devices|paperclipai|all> [paperclipai sha]
   # The common base first, as an image of its own: both profiles start from
   # exactly its layers, so what they share is one thing to check and pin.
   say "building $(image_of base) from pinned sources (a download of several GB the first time)"
-  pm build --target base --label "org.sceny.sandbox.harness=$sha" \
+  pm build "${limits[@]}" --target base --label "org.sceny.sandbox.harness=$sha" \
     -t "$(image_of base)" -f "$ctx/Containerfile" "$ctx" ||
     die "the base image did not build"
   ok "base image built"
@@ -557,7 +584,7 @@ build_images() ( # <sha> <devices|paperclipai|all> [paperclipai sha]
     else
       say "building $(image_of "$one") from pinned sources and dev/ of ${sha:0:12} (a download of several GB the first time)"
     fi
-    pm build --target "$one" "${labels[@]}" \
+    pm build "${limits[@]}" --target "$one" "${labels[@]}" \
       -t "$(image_of "$one")" -f "$ctx/Containerfile" "$ctx" ||
       die "the $one image did not build"
     on_base "$one" || die "the $one image does not start with the base image's layers"
@@ -1882,7 +1909,7 @@ cmd_status() {
   done
   echo "  limits:  cpus $SB_CPUS, processes $SB_PIDS, time ${SB_TIMEOUT}s"
   local c
-  for c in sandbox:session sandbox:device sandbox:unit sandbox:helper; do
+  for c in sandbox:session sandbox:device sandbox:unit sandbox:helper sandbox:image; do
     echo "  lease:   $c $(class_field "$c" limitGiB || echo '?') GiB at most, $(class_field "$c" maxConcurrent || echo '?') at once ($SB_CLASSES); /tmp is sized inside it"
   done
   echo "  runs:    $(ls "$SB_STATE/runs" 2>/dev/null | wc -l) in progress or left"
