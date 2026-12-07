@@ -99,7 +99,9 @@ helper container (pictures, a video, the pin check) `sandbox:helper`, a `build`
 `sandbox:image` for every step of every image (a `run` that builds first, its run's
 lease). A build's steps run in one scope in `sandbox.slice`,
 `sceny-sandbox-build-<lease id>.scope`, bound to the lease before the first step, so the
-allocator meters the build and names it in a kill. The container's
+allocator meters the build and names it in a kill. A stopped build (SIGTERM, Ctrl-C) ends
+the `podman build` it started (SIGTERM, then SIGKILL after 30 s) and waits for that scope
+to empty before it gives the lease back; a scope that does not empty keeps the lease. The container's
 memory is the lease's limit (`dev/sandbox status` lists them). A busy allocator stops the
 start with its reason and exit 75 (`dev start --wait` waits in its queue first); no
 allocator, or a refusal, exit 69. `/tmp` is a tmpfs charged to the same memory: beside the

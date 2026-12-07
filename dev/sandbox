@@ -450,7 +450,7 @@ cmd_build() {
   SB_BUILD_LEASE=$TAKEN_LEASE SB_BUILD_GIB=$TAKEN_GIB
   step "lease $SB_BUILD_LEASE (sandbox:image, ${SB_BUILD_GIB} GiB)"
   store_lock_acquire
-  trap 'store_lock_release; lease_give "$SB_BUILD_LEASE"' EXIT
+  trap 'build_end' EXIT
   # A build of develop is a build of GitHub's develop; --ref builds what it names.
   [[ -n $named ]] || develop_current "$profile" "$sha" build "or name the revision with --ref"
   if [[ $profile == all || $profile == paperclipai ]]; then
@@ -532,6 +532,85 @@ clear_stale_builds() {
   mapfile -t dirs < <(build_dirs)
   ((${#dirs[@]} == 0)) || rm -rf -- "${dirs[@]}"
   clear_build_containers
+}
+
+# A build stopped by a signal: bash runs its EXIT trap at once, while the podman build
+# it started goes on in the lease's scope, capped there but no longer counted by the
+# allocator once the lease is back. So the trap ends every process the build started,
+# then waits for the scope to empty, and only then gives the lease back; a build that
+# does not end keeps its lease (the allocator frees it with its holder, this process).
+SB_BUILD_STOP_S=${SANDBOX_BUILD_STOP_S:-30}
+
+# The living processes under <pid>, each before its children; not the subshell that
+# lists them. Call it in a subshell ($(…) or <(…)).
+descendants() { # <pid>
+  local self=$BASHPID
+  ps -e -o pid=,ppid=,stat= 2>/dev/null | awk -v root="$1" -v self="$self" '
+    $3 !~ /^Z/ { kids[$2] = kids[$2] " " $1 }
+    function walk(p,   n, a, i) { n = split(kids[p], a, " "); for (i = 1; i <= n; i++) if (a[i] != self) { print a[i]; walk(a[i]) } }
+    END { walk(root) }'
+}
+scope_active() { # <lease id>
+  [[ $(env XDG_RUNTIME_DIR="/run/user/$SB_UID" systemctl --user show -p ActiveState --value "$(build_scope "$1").scope" 2>/dev/null) =~ ^(active|activating|deactivating|reloading)$ ]]
+}
+scope_stop() { # <lease id>
+  env XDG_RUNTIME_DIR="/run/user/$SB_UID" systemctl --user stop "$(build_scope "$1").scope" >/dev/null 2>&1
+}
+wait_until() { # <seconds> <command…>: whether the command came true in time
+  local deadline=$((SECONDS + $1))
+  shift
+  until "$@"; do
+    ((SECONDS < deadline)) || return 1
+    sleep 0.2
+  done
+}
+# Which of <pid…> still run: a process its parent's end left to init is no longer a
+# descendant, so a stop follows the processes it listed, not the tree.
+living() { # <pid…>
+  local pid state
+  for pid; do
+    state=$(awk '{ sub(/.*\) /, ""); print $1 }' "/proc/$pid/stat" 2>/dev/null) || continue
+    [[ -z $state || $state == Z ]] || echo "$pid"
+  done
+}
+none_living() { [[ -z $(living "$@") ]]; }
+scope_empty() { ! scope_active "$1"; }
+
+build_stop() { # <lease id>
+  local pids left
+  mapfile -t pids < <(descendants $$)
+  if ((${#pids[@]})); then
+    kill -TERM "${pids[@]}" 2>/dev/null
+    if ! wait_until "$SB_BUILD_STOP_S" none_living "${pids[@]}"; then
+      mapfile -t left < <(living "${pids[@]}")
+      warn "build: ${#left[@]} process(es) did not end on SIGTERM in ${SB_BUILD_STOP_S}s: killed"
+      kill -KILL "${left[@]}" 2>/dev/null
+      wait_until 5 none_living "${left[@]}" || {
+        warn "build: processes $(living "${left[@]}" | tr '\n' ' ')still run: lease ${1:-} is kept"
+        return 1
+      }
+    fi
+  fi
+  [[ -n ${1:-} ]] || return 0
+  if ! wait_until "$SB_BUILD_STOP_S" scope_empty "$1"; then
+    scope_stop "$1"
+    wait_until 5 scope_empty "$1" || {
+      warn "build: $(build_scope "$1").scope still runs: lease $1 is kept"
+      return 1
+    }
+  fi
+  # What the stopped podman build left (its stages' working containers, a context
+  # its subshell had no time to remove); the store lock is still held.
+  ((${#pids[@]} == 0)) || clear_stale_builds
+  return 0
+}
+
+build_end() {
+  local kept=0
+  trap '' INT TERM HUP
+  build_stop "$SB_BUILD_LEASE" || kept=1
+  store_lock_release
+  ((kept)) || lease_give "$SB_BUILD_LEASE"
 }
 
 # The base image, then each profile's (one, or all) on it, from <sha>'s dev/ and,
