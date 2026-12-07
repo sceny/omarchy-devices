@@ -482,6 +482,19 @@ reap_dead_rigs_quietly() {
   done
 }
 
+rig_phone_running() {
+  # Prints the id of a live rig of this registry that runs a phone, and succeeds;
+  # fails when there is none. `up` brings up no second emulator beside it.
+  local dir
+  for dir in $(rig_session_dirs); do
+    [[ $(rig_state_read "$dir/rig.state" phone 2>/dev/null) == 1 ]] || continue
+    [[ $(rig_lease_state "$dir") == live ]] || continue
+    printf '%s\n' "${dir##*/}"
+    return 0
+  done
+  return 1
+}
+
 # ---------------------------------------------------------------- selecting ----
 
 rig_select() {

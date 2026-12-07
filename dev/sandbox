@@ -60,7 +60,7 @@
 #     this script's commit and the develop the check compared.
 #   * The tests step gets no device. The rig steps get /dev/kvm (the
 #     emulator) and one GPU render node (the display; SANDBOX_RENDER_NODE
-#     picks it). Memory, CPU, processes, tmpfs sizes and
+#     picks it). Memory (the lease's), CPU, processes, tmpfs sizes and
 #     time are limited; the root filesystem is read-only; every capability is
 #     dropped.
 #   * Every unit (a repository's tests: for Devices unit-model, unit-bridge,
@@ -95,10 +95,21 @@
 #     container; the next run removes both, and any container a reboot left
 #     listed as running.
 #
-# Limits are environment variables: SANDBOX_MEMORY (10g), SANDBOX_CPUS (8),
+# Memory is a lease from machine-host, the machine's allocator, taken before any
+# container starts and given back when it ends: a run takes one sandbox:device
+# lease (a rig or script step) or sandbox:unit (tests only) for all its units, a
+# session sandbox:session for its TTL, a helper container (pictures, a video, the
+# pin check) sandbox:helper. The container's memory is the lease's limit and /tmp,
+# a tmpfs charged to that memory, is what the limit leaves beside the work
+# (SB_RIG_OWN_GIB, SB_UNIT_OWN_GIB), or with the emulator what it checks for before
+# it boots (SB_EMULATOR_TMP_MIB). A refused or expired lease stops the start
+# with the allocator's reason: exit 75 busy, 69 unavailable or refused.
+# SANDBOX_MACHINE_HOST and SANDBOX_CLASSES point at another allocator.
+# Other limits are environment variables: SANDBOX_CPUS (8),
 # SANDBOX_PIDS (2048), SANDBOX_TIMEOUT (2700 s, for all units together),
-# SANDBOX_TMP_SIZE (12g), SANDBOX_MAX_RESULT (bytes a unit may send out, 1 GiB),
+# SANDBOX_MAX_RESULT (bytes a unit may send out, 1 GiB),
 # SANDBOX_DEV_MAX (2: rigs, dev sessions and run units with devices, at once).
+# A session holds one rig, and one emulator (dev/rig refuses a second).
 # Every container runs in the sandbox.slice unit of the user's systemd, which
 # holds the memory cap shared by all sandboxes; the run refuses to start while
 # that unit is not loaded.
@@ -141,12 +152,32 @@ new_id() {
   printf '%s\n' "$id"
 }
 
-SB_MEMORY=${SANDBOX_MEMORY:-10g}
+# Memory is the lease's limit (machine-host's class table), set when the lease is taken:
+# SB_MEMORY and SB_TMP_SIZE below are only what `status` prints before one.
+SB_MEMORY="the lease's limit"
 SB_CPUS=${SANDBOX_CPUS:-8}
 SB_PIDS=${SANDBOX_PIDS:-2048}
 SB_TIMEOUT=${SANDBOX_TIMEOUT:-2700}
-SB_TMP_SIZE=${SANDBOX_TMP_SIZE:-12g}
+SB_TMP_SIZE="what the lease leaves beside the work"
 SB_CGROUP=sandbox.slice
+SB_MACHINE_HOST=${SANDBOX_MACHINE_HOST:-$SB_HOME/.local/share/machine-host/bin/machine-host}
+SB_CLASSES=${SANDBOX_CLASSES:-$(dirname -- "$SB_MACHINE_HOST")/../classes.json}
+SB_LEASE=""          # the lease a run holds for all its units
+SB_LEASE_GIB=""      # its limit
+SB_UMBRELLA_LEASE="" # hostile-test's one sandbox:selftest lease, used by every run and session it starts
+SB_LIMIT_GIB=""      # a smaller limit asked of the class (hostile-test's memory bomb)
+# Memory a container's work takes beside /tmp, which is a tmpfs charged to the same
+# cgroup. A rig: one rig's anon peaked at 4.33 GB (4.03 GiB) under `dev/rig check` in a
+# devices session, plus the kernel's and the other trees' working use. A unit
+# of the tests step: the tests themselves.
+SB_RIG_OWN_GIB=5.5
+SB_UNIT_OWN_GIB=2
+# The emulator boots only where its AVD's filesystem shows 1.2 times its 6 GiB data
+# partition free ("need 7372.80 MB"; the image raises a smaller one to 6 GiB), though a
+# booted rig uses about 1.2 GiB of /tmp. A container with the emulator gets that /tmp:
+# its cap holds one rig and that use with room to spare (a second rig is refused, by
+# devside.sh and dev/rig), not a /tmp filled to its size beside it.
+SB_EMULATOR_TMP_MIB=7680
 SB_MAX_ARCHIVE=$((256 * 1024 * 1024))
 SB_MAX_RESULT=${SANDBOX_MAX_RESULT:-$((1024 * 1024 * 1024))}
 SB_MAX_MEMBERS=20000
@@ -198,6 +229,123 @@ pm() {
   # Podman's detached containers outlive it (conmon): they must not inherit the store lock.
   env -i PATH=/usr/bin:/usr/local/bin HOME="$SB_HOME" XDG_RUNTIME_DIR="/run/user/$SB_UID" \
     podman --root "$SB_STATE/storage" --runroot "$SB_RUNTIME" --tmpdir "$SB_TMPDIR" "$@" 9>&-
+}
+
+# ------------------------------------------------------------------ leases ----
+# Every container takes its memory from machine-host, the machine's allocator, before it
+# starts, and gives it back when it ends: the runner pool and the dev rigs size against
+# the same budget, and a container with no lease is a fault there (`unleased`).
+
+# A field of a class in the allocator's class table (an alias resolved).
+class_field() { # <class> <field>
+  python3 - "$SB_CLASSES" "$1" "$2" <<'PY' 2>/dev/null
+import json, sys
+t = json.load(open(sys.argv[1]))
+c = (t.get("aliases") or {}).get(sys.argv[2], sys.argv[2])
+print(t["classes"][c][sys.argv[3]])
+PY
+}
+
+# The allocator grants the lease of one workload: TAKEN_LEASE and TAKEN_GIB on success.
+# On a refusal TAKEN_PUBLIC is the allocator's reason and the status is 75 (busy or
+# queued) or 69 (unavailable, or refused). The caller stops: nothing has started.
+lease_take() { # <class> <workload> [--no-wait] [--ttl S]
+  local class=$1 workload=$2 out err rc=0 limit=()
+  shift 2
+  TAKEN_PUBLIC="" TAKEN_LEASE="" TAKEN_GIB=""
+  if [[ -n $SB_UMBRELLA_LEASE ]]; then
+    TAKEN_LEASE=$SB_UMBRELLA_LEASE
+    TAKEN_GIB=${SB_LIMIT_GIB:-$(class_field "$class" limitGiB)}
+    [[ -n $TAKEN_GIB ]] && return 0
+    TAKEN_PUBLIC="unavailable: no class $class in $SB_CLASSES"
+    return 69
+  fi
+  if [[ ! -x $SB_MACHINE_HOST ]]; then
+    TAKEN_PUBLIC="unavailable: the allocator is not installed ($SB_MACHINE_HOST)"
+    return 69
+  fi
+  [[ -n $SB_LIMIT_GIB ]] && limit=(--limit-gib "$SB_LIMIT_GIB")
+  err=$(mktemp) || return 69
+  out=$("$SB_MACHINE_HOST" lease acquire --class "$class" --workload "$workload" --holder-pid $$ \
+    --tree "$SB_REPO_ROOT@$(git -C "$SB_REPO_ROOT" rev-parse --short=12 HEAD 2>/dev/null || echo -)" \
+    "${limit[@]}" "$@" 2>"$err" 9>&- 8>&-) || rc=$?
+  TAKEN_PUBLIC=$(sed -n 's/^machine-host: //p' "$err" | head -1)
+  rm -f -- "$err"
+  case $rc in
+  0)
+    read -r TAKEN_LEASE TAKEN_GIB <<<"$out"
+    [[ $TAKEN_LEASE =~ ^l-[0-9a-z-]+$ && $TAKEN_GIB =~ ^[0-9.]+$ ]] && return 0
+    TAKEN_PUBLIC="unavailable: the allocator answered '$out'"
+    return 69
+    ;;
+  75) TAKEN_PUBLIC=${TAKEN_PUBLIC:-busy: not granted} ;;
+  *)
+    TAKEN_PUBLIC="refused: ${TAKEN_PUBLIC:-the allocator exited $rc}"
+    rc=69
+    ;;
+  esac
+  return "$rc"
+}
+
+lease_give() { # <lease id>
+  [[ -n ${1:-} && $1 != "$SB_UMBRELLA_LEASE" ]] && "$SB_MACHINE_HOST" lease release "$1" >/dev/null 2>&1 9>&- 8>&-
+  return 0
+}
+
+lease_bind() { # <lease id> <container id>
+  "$SB_MACHINE_HOST" lease bind "$1" --container "$2" >/dev/null 2>&1 9>&- 8>&-
+}
+
+# Binds the lease once podman reports the container running: the allocator finds the
+# container's cgroup from its id. Runs beside the container's pipeline.
+bind_when_running() { # <lease id> <container name> <pid of the pipeline>
+  local cid
+  until [[ $(pm container inspect --format '{{.State.Running}}' "$2" 2>/dev/null) == true ]]; do
+    kill -0 "$3" 2>/dev/null || return 0
+    sleep 0.2
+  done
+  cid=$(pm container inspect --format '{{.Id}}' "$2" 2>/dev/null) || return 0
+  lease_bind "$1" "$cid" || warn "lease $1 was not bound to its container"
+}
+
+# The size of /tmp in a container of <GiB> memory whose work takes <own GiB> beside it:
+# /tmp is a tmpfs charged to the container's own memory, so a full /tmp and the work fit
+# under the cap together (never less than a quarter of the cap, for a cap set small).
+# A lease's GiB as podman's memory size, in MiB.
+mem_of() { awk -v c="$1" 'BEGIN { printf "%dm\n", c * 1024 }'; } # <GiB>
+
+tmp_size() { # <GiB> <own GiB>
+  awk -v c="$1" -v o="$2" 'BEGIN { m = (c - o) * 1024; if (m < c * 256) m = c * 256; printf "%dm\n", m }'
+}
+
+# /tmp for a container of <GiB> that runs <work>: emulator, rig or unit.
+tmp_for() { # <GiB> <emulator|rig|unit>
+  case $2 in
+  emulator) printf '%dm\n' "$SB_EMULATOR_TMP_MIB" ;;
+  rig) tmp_size "$1" "$SB_RIG_OWN_GIB" ;;
+  *) tmp_size "$1" "$SB_UNIT_OWN_GIB" ;;
+  esac
+}
+
+# A short container of the helper class (pictures, a video, the pin check) with its own
+# lease, unless a run's lease is held: a run's helpers run between its units, inside it.
+# HELPER_BIND is the lease to bind the container to, HELPER_LEASE the one to give back
+# afterwards ("" when it is the run's).
+helper_lease() { # <workload> <GiB>
+  HELPER_LEASE="" HELPER_BIND="" HELPER_GIB=$2
+  if [[ -n $SB_LEASE ]]; then
+    HELPER_BIND=$SB_LEASE
+    return 0
+  fi
+  local saved=$SB_LIMIT_GIB
+  SB_LIMIT_GIB=$2
+  lease_take sandbox:helper "$1" || {
+    local rc=$?
+    SB_LIMIT_GIB=$saved
+    return "$rc"
+  }
+  SB_LIMIT_GIB=$saved
+  HELPER_LEASE=$TAKEN_LEASE HELPER_BIND=$TAKEN_LEASE HELPER_GIB=$TAKEN_GIB
 }
 
 require_tools() {
@@ -529,6 +677,8 @@ run_cleanup() {
     rm -rf -- "$SB_RUN_DIR"
   fi
   SB_RUN_NAME="" SB_RUN_DIR=""
+  lease_give "$SB_LEASE"
+  SB_LEASE="" SB_LEASE_GIB=""
   store_lock_release
 }
 
@@ -638,8 +788,14 @@ run_unit() {
     fi
     held=1
   fi
+  # The run's lease is this unit's memory; /tmp is sized inside it beside the unit's work.
+  local mem tmp work=unit
+  mem=$(mem_of "$SB_LEASE_GIB")
+  ((${#devices[@]} > 0)) && work=rig
+  [[ " ${devices[*]} " == *" /dev/kvm "* ]] && work=emulator
+  tmp=$(tmp_for "$SB_LEASE_GIB" "$work")
 
-  step "unit $unit (no network; $SB_MEMORY, $SB_CPUS cpus, $SB_PIDS processes, ${timeout}s)"
+  step "unit $unit (no network; $mem, /tmp $tmp, $SB_CPUS cpus, $SB_PIDS processes, ${timeout}s)"
   # The container's stdout is the result tar, cut at the cap by head; its
   # stderr is filtered text. Both pass through the host, so neither is trusted.
   # 8>&- keeps the rig lock out of the container's processes, which outlive this call.
@@ -654,11 +810,11 @@ run_unit() {
       "${seccomp[@]}" \
       "${devices[@]}" \
       --cgroup-parent "$SB_CGROUP" \
-      --memory "$SB_MEMORY" --memory-swap "$SB_MEMORY" --cpus "$SB_CPUS" --pids-limit "$SB_PIDS" \
+      --memory "$mem" --memory-swap "$mem" --cpus "$SB_CPUS" --pids-limit "$SB_PIDS" \
       --ulimit core=0 --ulimit nofile=65536:65536 \
       --init --hostname sandbox --timeout "$timeout" --stop-timeout 5 \
       --shm-size 512m \
-      --tmpfs "/tmp:rw,exec,nosuid,nodev,size=$SB_TMP_SIZE,mode=1777" \
+      --tmpfs "/tmp:rw,exec,nosuid,nodev,size=$tmp,mode=1777" \
       --tmpfs "/home/sandbox:rw,exec,nosuid,nodev,size=1g,mode=1777" \
       --tmpfs "/work:rw,exec,nosuid,nodev,size=1g,mode=1777" \
       --tmpfs "/out:rw,noexec,nosuid,nodev,size=768m,mode=1777" \
@@ -674,6 +830,7 @@ run_unit() {
     { echo "${PIPESTATUS[0]}" >"$SB_RUN_DIR/rc"; } 2>/dev/null
   ) 4>&1 8>&- | head -c $((SB_MAX_RESULT + 1)) 8>&- >"$tarfile" &
   unit_pid=$!
+  bind_when_running "$SB_LEASE" "$SB_RUN_NAME" "$unit_pid" 8>&- 9>&- &
   ((held)) && rig_release_when_started "$unit_pid"
   wait $unit_pid
   rc=$(cat "$SB_RUN_DIR/rc" 2>/dev/null)
@@ -730,6 +887,14 @@ reencode_pngs() { # <unit> <out> [dest dir, default <out>/<unit>] [seconds, defa
   local unit=$1 out=$2 dest=${3:-$2/$1} secs=${4:-120}
   local png="$SB_RUN_DIR/png" tarfile="$SB_RUN_DIR/png-out.tar" id rc=0
   [[ -n $(ls -A "$png" 2>/dev/null) ]] || return 0
+  helper_lease "pictures $unit" 2 || {
+    warn "$unit: its pictures were not re-encoded (no lease: $TAKEN_PUBLIC)"
+    printf '%s: pictures not re-encoded (no memory lease)\n' "$unit" >>"$out/SKIPPED.txt"
+    rm -rf -- "$png"
+    return 0
+  }
+  local mem lease=$HELPER_LEASE bind=$HELPER_BIND
+  mem=$(mem_of "$HELPER_GIB")
   id=$(new_id)
   SB_RUN_NAME="sceny-sandbox-$id"
   step "unit $unit: re-encoding its pictures in a container of their own"
@@ -742,7 +907,7 @@ reencode_pngs() { # <unit> <out> [dest dir, default <out>/<unit>] [seconds, defa
       --uidmap 0:1:65536 --gidmap 0:1:65536 --user 1000:1000 \
       --read-only --cap-drop all --security-opt no-new-privileges --security-opt label=disable \
       --cgroup-parent "$SB_CGROUP" \
-      --memory 2g --memory-swap 2g --cpus 2 --pids-limit 256 \
+      --memory "$mem" --memory-swap "$mem" --cpus 2 --pids-limit 256 \
       --ulimit core=0 --ulimit nofile=4096:4096 \
       --init --hostname sandbox --timeout "$secs" --stop-timeout 5 \
       --tmpfs "/tmp:rw,noexec,nosuid,nodev,size=512m,mode=1777" \
@@ -754,10 +919,12 @@ reencode_pngs() { # <unit> <out> [dest dir, default <out>/<unit>] [seconds, defa
       "$SB_RUN_IMAGE" bash -c 'python3 /opt/reencode.py /in/png /out >&2; status=$?; tar -C /out -cf - .; exit $status' \
       2> >(python3 "$SB_DIR/sandbox.d/filter-stderr.py" >&2) | head -c $((SB_MAX_RESULT + 1)) >"$tarfile" &
     reencode_pid=$!
+    bind_when_running "$bind" "$SB_RUN_NAME" "$reencode_pid" 8>&- 9>&- &
     wait $reencode_pid
   )
   pm rm -f -v -t 0 "$SB_RUN_NAME" >/dev/null 2>&1
   SB_RUN_NAME=""
+  lease_give "$lease"
   read_result "$tarfile" "$dest" "$out" "$unit" --only-png --expect "$png" >/dev/null || rc=$?
   ((rc == 0)) || warn "$unit: its pictures were not all read back (see SKIPPED.txt)"
   rm -rf -- "$tarfile" "$png"
@@ -936,6 +1103,17 @@ cmd_run() {
   SB_HARNESS=$harness SB_SHA=$sha SB_BASE_SHA=$base SB_RUN_REPO=$repo
   trap 'run_cleanup' EXIT
   trap 'run_cleanup; exit 130' INT TERM HUP
+  # One lease for the whole run, its units one after another inside it: a rig's class when
+  # a step runs the rig, else a unit's. A refusal stops the run before anything started.
+  local class=sandbox:unit
+  [[ $steps == *rig* || $steps == *script* ]] && class=sandbox:device
+  lease_take "$class" "run $repo ${sha:0:12}" || {
+    local rc=$?
+    fail "run: no $class lease from the allocator: $TAKEN_PUBLIC"
+    exit "$rc"
+  }
+  SB_LEASE=$TAKEN_LEASE SB_LEASE_GIB=$TAKEN_GIB
+  step "lease $SB_LEASE ($class, ${SB_LEASE_GIB} GiB)"
   store_lock_acquire
   clear_stale_runs
   mkdir -p -m 700 "$SB_RUN_DIR"
@@ -1006,15 +1184,26 @@ pins_check() { # <profile>
     return 0
   }
   pm image exists "$image" || die "pins: no $profile image; run 'dev/sandbox build --profile $profile' first"
-  local held=$SB_LOCK_HELD
+  helper_lease "pins $profile" 0.25 || {
+    fail "pins: no lease for the pin check: $TAKEN_PUBLIC"
+    return 1
+  }
+  local held=$SB_LOCK_HELD lease=$HELPER_LEASE bind=$HELPER_BIND name
+  name="sceny-sandbox-pins-$(new_id)"
   store_lock_acquire
-  image_rows=$(
-    pm run --rm --pull never --network none --no-hosts --uidmap 0:1:65536 --gidmap 0:1:65536 --user 1000:1000 \
+  {
+    pm run --rm --name "$name" --pull never --network none --no-hosts --uidmap 0:1:65536 --gidmap 0:1:65536 --user 1000:1000 \
       --read-only --cap-drop all --security-opt no-new-privileges --security-opt label=disable \
       --cgroup-parent "$SB_CGROUP" --memory 256m --pids-limit 64 --timeout 60 --tmpfs /tmp:rw,noexec,size=16m \
       "$image" bash -c 'pacman -Q hyprland quickshell; printf "omarchy %s\n" "$(sed -n "s/^ARG OMARCHY_VERSION=//p" /opt/harness/dev/sandbox.d/Containerfile | head -1)"' 2>/dev/null
-  )
+  } >"$SB_STATE/.pins.$$" &
+  local pins_pid=$!
+  bind_when_running "$bind" "$name" "$pins_pid" 8>&- 9>&-
+  wait "$pins_pid"
+  image_rows=$(<"$SB_STATE/.pins.$$")
+  rm -f -- "$SB_STATE/.pins.$$"
   [[ -n $held ]] || store_lock_release
+  lease_give "$lease"
   for name in omarchy $pkg_list; do
     iv=$(awk -v n="$name" '$1 == n { print $2 }' <<<"$image_rows")
     hv=$(pacman -Q "$name" 2>/dev/null | awk '{ print $2 }')
@@ -1057,6 +1246,7 @@ SB_DEV_LABEL=org.sceny.sandbox.dev
 SB_RIG_LABEL=org.sceny.sandbox.rig
 SB_PROFILE_LABEL=org.sceny.sandbox.profile
 SB_DEV_ENDS_LABEL=org.sceny.sandbox.dev.ends
+SB_LEASE_LABEL=org.sceny.sandbox.lease
 SB_DEV_MAX=${SANDBOX_DEV_MAX:-2}
 SB_DEV_TTL_MAX=14400
 SB_DEV_FRAMES_MAX=600
@@ -1082,7 +1272,8 @@ dev_deadline() { # <name> [label value]
 
 # Removes one session; it is stopped when podman no longer lists it, whatever rm said.
 dev_remove() { # <name>
-  local name=$1 out rc=0 left
+  local name=$1 out rc=0 left lease
+  lease=$(pm inspect --format "{{index .Config.Labels \"$SB_LEASE_LABEL\"}}" "$name" 2>/dev/null)
   # Every state counts, not only running: a session stuck in stopping is still there.
   dev_listed() { pm ps -a --filter "name=^$1\$" --format '{{.Names}} ({{.State}})' 2>/dev/null; }
   # Stopped is what podman lists afterwards, not what rm said: a container whose
@@ -1094,6 +1285,8 @@ dev_remove() { # <name>
     fail "a container stuck in stopping: docs/internals/development.md, *A session stuck in stopping*"
     return 1
   fi
+  [[ $lease =~ ^l-[0-9a-z-]+$ ]] && lease_give "$lease"
+  return 0
 }
 
 # conmon ends a session at podman's --timeout on CLOCK_MONOTONIC, which stops
@@ -1237,22 +1430,36 @@ dev_start() {
   # The same queue as a run's rig: --wait 0 (the default) looks once.
   rig_wait "$wait" ||
     die "dev start: $SB_DEV_MAX rigs are running already (SANDBOX_DEV_MAX)$( ((wait > 0)) && printf ' and no slot freed within %s s' "$wait"); stop a session (dev/sandbox dev status)"
+  # The session's memory is a sandbox:session lease, taken before the container starts and
+  # given back when it ends (the allocator frees it once the container's cgroup is empty;
+  # dev stop gives it back at once). Without --wait a busy allocator refuses at once.
+  local wait_args=(--no-wait) rc=0
+  ((wait > 0)) && wait_args=()
+  lease_take sandbox:session "dev start $profile" --ttl "$ttl" "${wait_args[@]}" || rc=$?
+  if ((rc != 0)); then
+    rig_unlock
+    fail "dev start: no sandbox:session lease from the allocator: $TAKEN_PUBLIC"
+    exit "$rc"
+  fi
+  local lease=$TAKEN_LEASE mem tmp
+  mem=$(mem_of "$TAKEN_GIB")
+  if [[ $profile == devices ]]; then tmp=$(tmp_for "$TAKEN_GIB" emulator); else tmp=$(tmp_for "$TAKEN_GIB" rig); fi
   id=$(new_id)
-  step "session $id ($profile): no network, no home, no credentials, no host socket; $SB_MEMORY, $SB_CPUS cpus, ${ttl}s; devices ${devices[*]//--device /}"
+  step "session $id ($profile): no network, no home, no credentials, no host socket; $mem (lease $lease), /tmp $tmp, $SB_CPUS cpus, ${ttl}s; devices ${devices[*]//--device /}"
   # The wall-clock end: conmon's --timeout below stops counting while the machine sleeps (dev_expire).
   pm run -d --rm --name "sceny-sandbox-dev-$id" --label "$SB_LABEL=$id" --label "$SB_DEV_LABEL=1" --label "$SB_RIG_LABEL=1" --label "$SB_PROFILE_LABEL=$profile" \
-    --label "$SB_DEV_ENDS_LABEL=$(($(date +%s) + ttl))" \
+    --label "$SB_DEV_ENDS_LABEL=$(($(date +%s) + ttl))" --label "$SB_LEASE_LABEL=$lease" \
     --pull never --log-driver none \
     --network none --no-hosts \
     --uidmap 0:1:65536 --gidmap 0:1:65536 --user 1000:1000 \
     --read-only --cap-drop all --security-opt no-new-privileges --security-opt label=disable \
     "${devices[@]}" \
     --cgroup-parent "$SB_CGROUP" \
-    --memory "$SB_MEMORY" --memory-swap "$SB_MEMORY" --cpus "$SB_CPUS" --pids-limit "$SB_PIDS" \
+    --memory "$mem" --memory-swap "$mem" --cpus "$SB_CPUS" --pids-limit "$SB_PIDS" \
     --ulimit core=0 --ulimit nofile=65536:65536 \
     --init --hostname sandbox --timeout "$ttl" --stop-timeout 5 \
     --shm-size 512m \
-    --tmpfs "/tmp:rw,exec,nosuid,nodev,size=$SB_TMP_SIZE,mode=1777" \
+    --tmpfs "/tmp:rw,exec,nosuid,nodev,size=$tmp,mode=1777" \
     --tmpfs "/home/sandbox:rw,exec,nosuid,nodev,size=1g,mode=1777" \
     --tmpfs "/work:rw,exec,nosuid,nodev,size=1g,mode=1777" \
     --tmpfs "/out:rw,noexec,nosuid,nodev,size=768m,mode=1777" \
@@ -1261,7 +1468,16 @@ dev_start() {
     --mount "type=bind,src=$SB_DIR/sandbox.d/devside.sh,dst=/opt/devside.sh,ro" \
     --env HOME=/home/sandbox --env LANG=C.UTF-8 --env TERM=dumb \
     --workdir /work \
-    "$(image_of "$profile")" sleep infinity 8>&- >/dev/null || die "dev start: the container did not start"
+    "$(image_of "$profile")" sleep infinity 8>&- >/dev/null || {
+    lease_give "$lease"
+    die "dev start: the container did not start"
+  }
+  local cid
+  cid=$(pm container inspect --format '{{.Id}}' "sceny-sandbox-dev-$id" 8>&- 2>/dev/null) && lease_bind "$lease" "$cid" || {
+    pm rm -f -t 0 "sceny-sandbox-dev-$id" >/dev/null 2>&1 8>&-
+    lease_give "$lease"
+    die "dev start: the session could not be bound to its lease"
+  }
   rig_unlock
   ok "session $id ($profile) started; it ends by itself after $((ttl / 60)) minutes"
   printf '%s\n' "$id"
@@ -1401,6 +1617,12 @@ dev_assemble() {
     warn "recording $name: no frame came back"
     return 0
   }
+  helper_lease "recording $name" 4 || {
+    warn "recording $name: not built (no lease: $TAKEN_PUBLIC)"
+    return 0
+  }
+  local mem lease=$HELPER_LEASE bind=$HELPER_BIND
+  mem=$(mem_of "$HELPER_GIB")
   id=$(new_id)
   SB_RUN_NAME="sceny-sandbox-$id"
   step "recording $name: building the video in a container of its own"
@@ -1413,7 +1635,7 @@ dev_assemble() {
       --uidmap 0:1:65536 --gidmap 0:1:65536 --user 1000:1000 \
       --read-only --cap-drop all --security-opt no-new-privileges --security-opt label=disable \
       --cgroup-parent "$SB_CGROUP" \
-      --memory 4g --memory-swap 4g --cpus 4 --pids-limit 256 \
+      --memory "$mem" --memory-swap "$mem" --cpus 4 --pids-limit 256 \
       --ulimit core=0 --ulimit nofile=4096:4096 \
       --init --hostname sandbox --timeout 300 --stop-timeout 5 \
       --tmpfs "/tmp:rw,noexec,nosuid,nodev,size=64m,mode=1777" \
@@ -1426,10 +1648,12 @@ dev_assemble() {
         -pix_fmt yuv420p -an -f webm /out/recording.webm >&2; status=$?; tar -C /out -cf - .; exit $status' \
       2> >(python3 "$SB_DIR/sandbox.d/filter-stderr.py" >&2) | head -c $((SB_MAX_RESULT + 1)) >"$tarfile" &
     assemble_pid=$!
+    bind_when_running "$bind" "$SB_RUN_NAME" "$assemble_pid" 8>&- 9>&- &
     wait $assemble_pid
   )
   pm rm -f -v -t 0 "$SB_RUN_NAME" >/dev/null 2>&1
   SB_RUN_NAME=""
+  lease_give "$lease"
   mkdir -p "$out/recordings"
   local dest="$SB_RUN_DIR/video-$name"
   read_result "$tarfile" "$dest" "$out" "recording-$name" --only-video >/dev/null || rc=$?
@@ -1656,7 +1880,11 @@ cmd_status() {
       echo "  image:   $image none (dev/sandbox build)"
     fi
   done
-  echo "  limits:  memory $SB_MEMORY, cpus $SB_CPUS, processes $SB_PIDS, tmp $SB_TMP_SIZE, time ${SB_TIMEOUT}s"
+  echo "  limits:  cpus $SB_CPUS, processes $SB_PIDS, time ${SB_TIMEOUT}s"
+  local c
+  for c in sandbox:session sandbox:device sandbox:unit sandbox:helper; do
+    echo "  lease:   $c $(class_field "$c" limitGiB || echo '?') GiB at most, $(class_field "$c" maxConcurrent || echo '?') at once ($SB_CLASSES); /tmp is sized inside it"
+  done
   echo "  runs:    $(ls "$SB_STATE/runs" 2>/dev/null | wc -l) in progress or left"
 }
 
