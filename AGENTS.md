@@ -459,7 +459,7 @@ one only with the owner.
   decision, `docs/architecture/001`): Qt serves a selection with a blocking
   write and reads one on the GUI thread without a bound, so a program that
   never reads or never answers freezes the bar. Every crossing goes through
-  `Clipboard` (`copyText`, `readInto`): a short-lived `wl-copy` with the
+  `Clipboard` (`copyText`, `copySecret`, `readInto`): a short-lived `wl-copy` with the
   text on stdin, a `wl-paste` stopped at a deadline and cut at a byte
   limit, in a Process; `wl-copy` and `wl-paste` appear in no other file. No
   text item copies, cuts, pastes or selects through Qt, since Qt makes the
