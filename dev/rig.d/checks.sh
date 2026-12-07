@@ -161,6 +161,7 @@ rig_check_all() {
   rig_check_cold_install
   rig_check_enable
   rig_check_devices
+  rig_check_clipboard
   rig_check_screenshot
   rig_check_hidden
   rig_check_repeat_install
@@ -385,6 +386,31 @@ rig_check_devices() {
   rig_record devices-adb-pair-qr 0 rig_adb_qr_pair
   rig_assert devices-host-phone-untouched "the owner's kdeconnectd, adb or emulator changed" \
     rig_phone_host_unchanged "$RIG_EVIDENCE/host-phone-before.txt"
+}
+
+rig_check_clipboard() {
+  # The clipboard leaves on the user's act (#298). One marker, copied here:
+  # with auto-share off it must not reach the phone by itself, then the
+  # Clipboard shortcut's send must bring it. The send is the positive
+  # control: it proves the daemon saw the copy, so the first check is not
+  # passing on a daemon that sees no clipboard at all.
+  [[ -n ${RIG_NETNS_PID:-} ]] || {
+    rig_warn "no phone in this rig (--no-phone); the clipboard checks are skipped"
+    return 0
+  }
+  rig_say "Clipboard"
+  local marker="rig-clip-$RANDOM$RANDOM-$SECONDS"
+  rig_assert_eventually clipboard-auto-share-off 60 "the plugin did not turn KDE Connect's auto-share off for the phone" \
+    rig_phone_auto_share_off
+  rig_assert clipboard-phone-reads "the phone's clipboard cannot be read" \
+    rig_phone_clipboard
+  rig_copy_here "$marker"
+  sleep 10
+  rig_assert clipboard-copy-stays-here "a copy made here reached the phone with no send" \
+    rig_phone_clipboard_is_not "$marker"
+  rig_record clipboard-send 0 rig_phone_clipboard_send
+  rig_assert_eventually clipboard-send-arrives 20 "the Clipboard shortcut's send did not reach the phone" \
+    rig_phone_clipboard_is "$marker"
 }
 
 rig_check_summary() {

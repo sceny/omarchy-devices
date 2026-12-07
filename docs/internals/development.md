@@ -380,6 +380,7 @@ dev/rig phone battery 20          # the phone's battery level
 dev/rig phone notify Calendar "Team sync at 3 pm"
 dev/rig phone sms 5550100 "Lunch at noon?"   # an incoming text (the emulator cannot send one out)
 dev/rig phone call 5550100        # ring; hangup 0 ends it
+dev/rig phone clip                # what the phone's clipboard holds now
 dev/rig phone adb-pair            # the panel's adb QR pairing, once (a code as argument: the phone takes that one, and it must fail)
 ```
 
