@@ -86,6 +86,7 @@ The phone is the rig's emulator, named by the rig, with 555 numbers:
 "${RIG[@]}" phone notify Calendar "Team sync"      # a notification on the phone
 "${RIG[@]}" phone sms 5550100 "Lunch at noon?"     # an incoming text
 "${RIG[@]}" phone call 5550100 ; "${RIG[@]}" phone hangup 0   # a call on the phone
+"${RIG[@]}" phone clip                              # what the phone's clipboard holds now (a send from here lands there)
 "${RIG[@]}" check                                  # every check against the rig, including the screen link
 ```
 

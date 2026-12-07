@@ -400,7 +400,10 @@ rig_kdcd_start() {
       rig_die "adb forward tcp:$i failed"
   done
   rig_kdcd_config
-  TMPDIR="$RIG_TMPDIR" QT_QPA_PLATFORM=offscreen QT_FORCE_STDERR_LOGGING=1 \
+  # A Wayland client of the rig's compositor, as the plugin starts it: its
+  # clipboard plugin reads the rig's clipboard through the compositor, so
+  # what a copy here does (sent, or kept here) is what a person's daemon does.
+  TMPDIR="$RIG_TMPDIR" QT_QPA_PLATFORM=wayland QT_FORCE_STDERR_LOGGING=1 \
     QT_LOGGING_RULES="kdeconnect*=true" \
     "${RIG_IN_NS[@]}" kdeconnectd >>"$RIG_LOGS/kdeconnectd.log" 2>&1 &
   RIG_KDCD_PID=$!
@@ -882,6 +885,58 @@ rig_phone_battery_set() { rig_adb_shell dumpsys battery set level "$1" >/dev/nul
 
 rig_phone_notify() { rig_adb_shell "cmd notification post -t '$1' rig-$RANDOM '$2'" >/dev/null; }
 
+# The phone's clipboard, read by dev/fixtures/rigclip: a dex run as the shell
+# uid with app_process, which Android lets read the clipboard from the
+# background. Built once per rig and pushed; nothing is installed on the phone.
+RIG_CLIP_JAR=/data/local/tmp/rigclip.jar
+
+rig_phone_clip_reader() {
+  rig_adb_shell test -s "$RIG_CLIP_JAR" 2>/dev/null && return 0
+  local jar
+  jar=$("$RIG_DIR/fixtures/rigclip/build" "$RIG_SESSION/rigclip" 2>>"$RIG_LOGS/rigclip.log" | tail -n1)
+  [[ -s $jar ]] || {
+    rig_fail "the phone's clipboard reader did not build (see $RIG_LOGS/rigclip.log)"
+    return 1
+  }
+  rig_adb -s "emulator-$RIG_EMU_PORT" push "$jar" "$RIG_CLIP_JAR" >>"$RIG_LOGS/rigclip.log" 2>&1
+}
+
+rig_phone_clipboard() {
+  # The text of the phone's primary clip, empty when it has none; failure when
+  # it could not be read.
+  rig_phone_clip_reader || return 1
+  rig_adb_shell "CLASSPATH=$RIG_CLIP_JAR app_process / rig.clip.Main"
+}
+
+rig_phone_clipboard_is() {
+  local got
+  got=$(rig_phone_clipboard) || return 1
+  [[ $got == "$1" ]]
+}
+
+rig_phone_clipboard_is_not() {
+  # Read, and something else: a failed read is never taken for "not there".
+  local got
+  got=$(rig_phone_clipboard) || return 1
+  [[ $got != "$1" ]]
+}
+
+rig_copy_here() { printf '%s' "$1" | wl-copy >/dev/null 2>&1; }
+
+rig_phone_auto_share_off() {
+  # The clipboard plugin's own setting, in its config file beside the device's
+  # plugin list. Not isAutoShareDisabled: KDE Connect reports it true while
+  # sendPassword is off, with autoShare on and every other copy leaving.
+  local plugins
+  plugins=$(busctl --user call org.kde.kdeconnect "/modules/kdeconnect/devices/$(rig_phone_id)" \
+    org.kde.kdeconnect.device pluginsConfigFile 2>/dev/null) || return 1
+  plugins=${plugins#s \"}
+  plugins=${plugins%\"}
+  grep -qx 'autoShare=false' "${plugins%/*}/kdeconnect_clipboard/config"
+}
+
+rig_phone_clipboard_send() { rig_bridge_ns clipboard "$(rig_phone_id)"; }
+
 # ----------------------------------------------------------------- operations ----
 
 rig_phone_id() { rig_state_get phone_device_id; }
@@ -922,6 +977,11 @@ cmd_phone() {
     [[ $from == 555* || $from == +1555* ]] || rig_die "phone sms: use a 555 number"
     rig_adb -s "emulator-$RIG_EMU_PORT" emu sms send "$from" "$text"
     ;;
+  clip)
+    # What the phone's clipboard holds now, as its text.
+    rig_phone_clipboard || rig_die "phone clip: the phone's clipboard could not be read (see $RIG_LOGS/rigclip.log)"
+    printf '\n'
+    ;;
   call)
     # An incoming call from a 555 number; `phone hangup <number>` ends it.
     local from=${1:?phone call <555 number>}
@@ -957,6 +1017,6 @@ cmd_phone() {
     # The panel's adb QR pairing, once, against the emulator (#284).
     rig_adb_qr_pair "$@"
     ;;
-  *) rig_die "phone: unknown subcommand $sub (status, battery, notify, sms, call, hangup, shot, pair, accept, refresh, adb-pair)" ;;
+  *) rig_die "phone: unknown subcommand $sub (status, battery, notify, sms, clip, call, hangup, shot, pair, accept, refresh, adb-pair)" ;;
   esac
 }
