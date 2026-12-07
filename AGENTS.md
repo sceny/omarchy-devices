@@ -106,6 +106,7 @@ clipboard settings in KDE Connect's config (*Rules*).
 | `manifest.json` | id, entry points, settings and their defaults |
 | `dev/marketplace-check.mjs` | the marketplace's validation and security baseline on one commit (CI job `marketplace-check`) |
 | `dev/public-text-check`, `dev/public-text-rules.json` | the rules for the public text of a pull request or an issue and for the standing texts, as patterns in data (CI workflow `public-text`, `tests/test_public_text.py`) |
+| `dev/release-hold` | the lock on `develop` for a release candidate: `install`, `set`, `fix <pr>`, `lift`, `status` (`tests/test_release_hold.py`) |
 
 ## Rules
 
@@ -908,6 +909,12 @@ run in order; the detail, the checklist and the record templates are in
   comments on a marketplace issue, and any open upstream report, are
   answered or routed to their owner on the day they arrive (Omar's daily
   check).
+- **The release hold on `develop`** (`docs/internals/releasing.md`, *The
+  release hold*): a candidate is held by the lock `dev/release-hold set`
+  enforces. Set it before the release-prepare pull request lands and land
+  that pull request, and every candidate fix, with `dev/release-hold fix
+  <pr>`. `dev/release-hold lift` runs after the release has landed and
+  `develop` is level with `main`, or when the release is called off.
 
 0. **Check the freeze** with `dev/release-prepare --check-freeze` (*Workflow*).
    A marketplace issue still open means `main` is frozen: say so and release

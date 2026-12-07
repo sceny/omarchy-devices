@@ -151,6 +151,34 @@ The back-merge is a pull request from `merge-main-X.Y.Z-into-develop`, merged wi
 a merge commit. GitHub's merge subject names the head branch, and `develop`'s
 public-text check reads it, so the branch name carries no task id.
 
+## The release hold: `dev/release-hold`
+
+A release candidate on `develop` is held by a repository ruleset, the lock
+`release hold lock: develop`. While it is enforced, nothing reaches `develop`
+except through the named fix. The lock has one bypass, a deploy key, and an
+update rule on `develop`.
+
+```bash
+RELEASE_HOLD_BASE=develop dev/release-hold install   # once: the lock, disabled
+dev/release-hold set                                  # hold: enforce the lock
+dev/release-hold fix <pr>                             # merge one pull request through the hold
+dev/release-hold lift                                 # release hold off: disable the lock
+dev/release-hold status                               # lock, and the develop merge queue
+```
+
+- `install` creates the lock disabled and refuses to change one that exists.
+  `set` refuses without it.
+- Set the hold before the release-prepare pull request lands, and land that
+  pull request with `fix <pr>`. Candidate fixes go in only with `fix <pr>`.
+- `fix <pr>` lifts the lock, enqueues the named pull request, waits for it to
+  merge, and enforces the lock again. It refuses while another pull request is
+  queued on `develop` and stops when one enters during the wait; a pull request
+  that does not merge leaves the lock enforced.
+- `lift` after the release has landed and `develop` is level with `main`, or
+  when the release is called off.
+- Tested in `tests/test_release_hold.py` (`gh` replaced by a file-backed fake
+  that refuses an enqueue while the lock is enforced).
+
 ## Every pull request into `main`: the marketplace's checks
 
 The `marketplace-check` job runs the marketplace's own validation and
