@@ -1,6 +1,7 @@
 import http.server
 import json
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -224,7 +225,28 @@ class RegressionTest(unittest.TestCase):
                 self.assertIn(f'measured "{row}"', measured)
                 self.assertIn(f'not_yet "{row}"', unmeasured.split("\nfi\n")[0])
         body = text.split("upgrade_from_live_tag() {")[1].split("\n}\n")[0]
-        self.assertLess(body.index('dev/rig sync --tree "$SANDBOX_BASE"'), body.index("dev/rig upgrade"))
+        to_live = 'dev/rig upgrade --tree "$SANDBOX_BASE"'
+        # `dev/rig sync` removes and adds the plugin, which empties its shell.json
+        # entry: the live tag comes in as an update does, which keeps it.
+        code = "\n".join(line for line in body.splitlines() if not line.lstrip().startswith("#"))
+        self.assertNotIn("dev/rig sync", code)
+        # The sandbox image has no diffutils: a cmp or diff fails the row.
+        script = "\n".join(line for line in text.splitlines() if not line.lstrip().startswith("#"))
+        self.assertIsNone(re.search(r"(^|[\s|;&({])(cmp|diff)\s", script, re.M))
+        self.assertLess(body.index(to_live), body.index("dev/rig upgrade || return 1"))
+        # A live tag that does not load on this shell (v0.8.5 on Qt 6.12) still
+        # upgrades: the setting carried is made before it is installed, and the
+        # live tag's files are checked to be the ones installed.
+        self.assertLess(body.index("dev/rig ipc fold notifications"), body.index(to_live))
+        self.assertIn(f"if {to_live}; then", body)
+        self.assertIn('"$SANDBOX_BASE/manifest.json"', body.split(f"if {to_live}; then")[1].split("\n    fi\n")[0])
+        rig = (ROOT / "dev" / "rig").read_text()
+        self.assertIn("rig_tree_option upgrade", rig.split("cmd_upgrade() {")[1].split("\n}\n")[0])
+        # A stopped upgrade puts the candidate back, installed and running, for the rows after it.
+        self.assertIn("upgraded=1", body)
+        after = measured.split("firewall_kept", 1)[1]
+        self.assertIn("if [[ $upgraded != 1 ]]", after)
+        self.assertIn("dev/rig sync && dev/rig restart-shell", after)
         rig = (ROOT / "dev" / "rig").read_text()
         self.assertIn("rig_tree_option sync", rig.split("cmd_sync() {")[1].split("\n}\n")[0])
 

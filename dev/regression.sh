@@ -174,7 +174,7 @@ header_shots() {
 
 # The upgrade a user gets (docs/internals/releasing.md, *Cold install and
 # upgrade*): the live tag ($SANDBOX_BASE, from `dev/sandbox run --base`)
-# installed fresh, a setting changed through it, then `omarchy plugin update`
+# installed over a setting, a setting changed through it, then `omarchy plugin update`
 # to the candidate. Its shell.json entry and the firewall rules are read before
 # and after; the candidate must answer, run its own files and read the setting.
 # The sandbox's image has coreutils and no diffutils: no cmp, no diff.
@@ -188,16 +188,34 @@ lines_differ() {
     comm -13 <(printf '%s\n' "$before") <(printf '%s\n' "$after") | sed '/^$/d; s/^/> /'
 }
 
+upgraded=0
 upgrade_from_live_tag() {
-    local sj toggled kept again
+    local sj toggled kept again installed live=0
     sj=$(shell_json) || return 1
     in_rig sha256sum /etc/ufw/user.rules > "$OUT_DIR/ufw-before.txt" || return 1
-    dev/rig sync --tree "$SANDBOX_BASE" || return 1
-    in_rig dev/loaded-code "$SANDBOX_BASE" ||
-        { echo "the shell does not run the live tag's files"; return 1; }
+    # The user's setting, made before the live tag is installed: a live tag
+    # that does not load on this shell (v0.8.5 on Qt 6.12, #365) cannot make
+    # one, and its users still have the settings they made before.
     toggled=$(dev/rig ipc fold notifications) || return 1
-    echo "live tag: fold notifications -> $toggled"
+    echo "before the live tag: fold notifications -> $toggled"
     kept=$(jq -c '.notifications // false' <<<"$toggled") || return 1
+    # The installed plugin moves to the live tag the way an update moves it, so
+    # its shell.json entry stays (`dev/rig sync` removes and adds, which empties
+    # it). It fails only on the restart when the live tag does not load.
+    if dev/rig upgrade --tree "$SANDBOX_BASE"; then
+        in_rig dev/loaded-code "$SANDBOX_BASE" ||
+            { echo "the shell does not run the live tag's files"; return 1; }
+        toggled=$(dev/rig ipc fold notifications) || return 1
+        echo "live tag: fold notifications -> $toggled"
+        kept=$(jq -c '.notifications // false' <<<"$toggled") || return 1
+        live=1
+    else
+        installed=$(in_rig jq -r .version "${sj%/shell.json}/plugins/sceny.devices/manifest.json") || return 1
+        [[ $installed == "$(jq -r .version "$SANDBOX_BASE/manifest.json")" ]] ||
+            { echo "the live tag was not installed (installed: $installed)"; return 1; }
+        echo "the live tag ($installed) does not load on this shell; the upgrade starts from the settings made before it"
+        dev/rig logs shell 40
+    fi
     sleep 1
     in_rig cat "$sj" > "$OUT_DIR/upgrade-shell-before.json" || return 1
     jq -e '[.. | objects | select(has("collapsed"))] | length > 0' "$OUT_DIR/upgrade-shell-before.json" >/dev/null ||
@@ -216,7 +234,11 @@ upgrade_from_live_tag() {
     echo "candidate: fold notifications -> $again"
     [[ $(jq -c '.notifications // false' <<<"$again") != "$kept" ]] ||
         { echo "the candidate did not read the live tag's fold"; return 1; }
-    dev/rig ipc fold notifications >/dev/null || return 1
+    # The fold goes back to where the run had it.
+    if [[ $live == 1 ]]; then
+        dev/rig ipc fold notifications >/dev/null || return 1
+    fi
+    upgraded=1
 }
 
 firewall_kept() {
@@ -286,9 +308,13 @@ if [[ -n ${SANDBOX_BASE:-} ]]; then
         "The firewall rules are unchanged by an upgrade" \
         "sha256sum /etc/ufw/user.rules before and after the upgrade" "firewall-upgrade.log" \
         firewall_kept
-    # An upgrade that stopped half-way leaves the live tag installed: the rows
-    # after it run on the candidate.
-    loaded_code >/dev/null 2>&1 || dev/rig upgrade >> "$OUT_DIR/upgrade.log" 2>&1
+    # An upgrade that stopped half-way can leave the live tag installed while
+    # the running shell still lists the candidate's functions, so loaded-code
+    # cannot tell: the candidate is installed again and the shell started on it
+    # before the rows after it.
+    if [[ $upgraded != 1 ]]; then
+        { dev/rig sync && dev/rig restart-shell; } >> "$OUT_DIR/upgrade.log" 2>&1
+    fi
 else
     not_yet "Upgrade from the live tag" \
         "Old settings are kept, IPC answers and the code matches after the upgrade" \
