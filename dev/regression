@@ -24,8 +24,10 @@ and, when configured, the marketplace check's reports. A row nothing measured
 is "not yet", never a pass. A "look" row is a screenshot a person judges; it is
 counted in the record and does not change the status. Open issues labelled
 needs-owner-setup are listed for the owner and do not change the status; they
-are read here, on the host (never in the sandbox), through gh, or through
-GitHub's public API without a token when gh has no login.
+are read here, on the host (never in the sandbox), through gh, first, while the
+caller's login holds: a run that outlives its session's GitHub credentials
+still has them. When gh cannot list them the run stops before the sandbox,
+naming why, and writes no record.
 
 Exit status: 0 when every row passes; 1 when a row fails or the run left no
 evidence; 2 when no row fails but some are not yet checked.
@@ -44,8 +46,6 @@ import re
 import shutil
 import subprocess
 import sys
-import urllib.parse
-import urllib.request
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -249,28 +249,14 @@ def planted_row():
 
 
 def owner_issues(repo, path):
-    """The open owner-setup issues, or (None, reason) when they cannot be listed.
-
-    gh first; a host whose gh has no login reads the public repository's issues
-    from GitHub's API without a token, as the counting-review check does."""
+    """The open owner-setup issues, or (None, reason) when they cannot be listed."""
     if path:
         return json.loads(path.read_text()), None
     done = gh("issue", "list", "--repo", repo, "--label", OWNER_LABEL,
               "--state", "open", "--json", "number,title,url")
-    if done.returncode == 0:
-        return json.loads(done.stdout), None
-    reason = f"gh: {' '.join(done.stderr.split()) or f'exit {done.returncode}'}"
-    api = os.environ.get("GITHUB_API_URL", "https://api.github.com").rstrip("/")
-    query = urllib.parse.urlencode({"labels": OWNER_LABEL, "state": "open", "per_page": 100})
-    request = urllib.request.Request(f"{api}/repos/{repo}/issues?{query}", headers={
-        "Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28"})
-    try:
-        with urllib.request.urlopen(request, timeout=30) as response:
-            listed = json.load(response)
-    except (OSError, ValueError) as error:
-        return None, f"{reason}; GitHub's API without a token: {error}"
-    return [{"number": issue["number"], "title": issue["title"], "url": issue["html_url"]}
-            for issue in listed if "pull_request" not in issue], None
+    if done.returncode != 0:
+        return None, f"gh: {' '.join(done.stderr.split()) or f'exit {done.returncode}'}"
+    return json.loads(done.stdout), None
 
 
 def marketplace_rows(repo, sha, out):
@@ -380,6 +366,10 @@ def main(argv):
         fail(f"--repo must be OWNER/NAME, got: {args.repo}")
     if args.base is not None and not re.fullmatch(r"[0-9a-f]{40}", args.base):
         fail(f"--base must be 40 lowercase hex characters, got: {args.base}")
+    issues, reason = owner_issues(args.repo, args.owner_issues)
+    if issues is None:
+        fail(f"cannot list the {OWNER_LABEL} issues of {args.repo} ({reason}); "
+             "run it where gh is logged in, or pass --owner-issues FILE")
     tree = candidate_tree(args.repo, args.sha)
     source = config_source(args.repo, args.sha, args.harness)
     config = load_config(args.repo, args.sha, source)
@@ -387,6 +377,7 @@ def main(argv):
     name = args.repo.split("/")[1]
     out = args.out or Path(Path.home(), ".local", "state", name, "regression", args.sha[:12])
     out.mkdir(parents=True, exist_ok=True)
+    (out / "owner-issues.json").write_text(json.dumps(issues, indent=2) + "\n")
 
     base_label = ""
     if args.from_output:
@@ -416,11 +407,6 @@ def main(argv):
     if config["marketplace"]:
         rows += marketplace_rows(args.repo, args.sha, out)
 
-    issues, reason = owner_issues(args.repo, args.owner_issues)
-    if issues is None:
-        rows.append(("Owner setup issues", "The open owner-setup issues are listed",
-                     f"gh issue list --label {OWNER_LABEL}", FAIL, reason))
-        issues = []
     owner = owner_rows(config, issues)
 
     code = verdict(rows)
