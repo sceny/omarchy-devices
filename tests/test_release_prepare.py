@@ -9,12 +9,15 @@ import subprocess
 import tempfile
 import unittest
 
-import test_workflows
-
 HERE = os.path.dirname(os.path.abspath(__file__))
 SCRIPT = os.path.join(HERE, "..", "dev", "release-prepare")
 RELEASE_NOTES = os.path.join(HERE, "..", "dev", "release-notes")
 RELEASE_YML = os.path.join(HERE, "..", ".github", "workflows", "release.yml")
+
+# A develop-harness run on a commit without this file runs it for dev/ only;
+# what reads the commit's own files is its own CI's (dev/sandbox.d/inside.sh).
+OWN_FILES = unittest.skipIf("tests/" + os.path.basename(__file__) in os.environ.get("SANDBOX_HARNESS_ADDED", "").split(),
+                            "the commit's own files, read by its own CI")
 
 MANIFEST = '{\n  "id": "sceny.test",\n  "version": "%s",\n  "schemaVersion": 1\n}\n'
 HEAD = "# What's new\n\nIntro.\n\n"
@@ -61,6 +64,7 @@ def notes_of(work):
 
 def release_check_step():
     """The run block of release.yml's check job, as the runner reads it."""
+    import test_workflows  # the commit's own, beside its release.yml
     with open(RELEASE_YML) as handle:
         tree = test_workflows.load(handle.read(), "release.yml")
     step = [s for s in tree["jobs"]["check"]["steps"] if s.get("name") == "A release into main is ready"][0]
@@ -211,6 +215,7 @@ class ReleasePrepare(unittest.TestCase):
         return subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", release_check_step()],
                               cwd=self.work, env=dict(ENV, RUNNER_TEMP=runner), capture_output=True, text=True)
 
+    @OWN_FILES
     def test_release_check_step_stops_on_a_version_that_is_not_x_y_z(self):
         for version in ["0.9", "v0.9.0", "0.9.0-rc1"]:
             with self.subTest(version=version):
@@ -219,6 +224,7 @@ class ReleasePrepare(unittest.TestCase):
                 self.assertIn("is not X.Y.Z", done.stderr)
                 self.assertNotIn("CHANGELOG.md", done.stdout)
 
+    @OWN_FILES
     def test_release_check_step_passes_a_release_with_notes(self):
         done = self.run_check_step("0.9.0", HEAD + "## 0.9.0 — 2026-10-20\n\n- New.\n\n" + OLD)
         self.assertEqual(done.returncode, 0, done.stderr + done.stdout)

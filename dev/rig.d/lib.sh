@@ -20,6 +20,17 @@ rig_die() {
   exit 1
 }
 
+# rig_lines_differ <before> <after>: the lines only before ("< ") and only
+# after ("> "), empty when the two hold the same lines. coreutils only: the
+# sandbox's image has no diffutils, and a missing diff reads as no difference.
+# Each input is read once: a process substitution can be.
+rig_lines_differ() {
+  local before after
+  before=$(sort "$1") after=$(sort "$2")
+  comm -23 <(printf '%s\n' "$before") <(printf '%s\n' "$after") | sed '/^$/d; s/^/< /'
+  comm -13 <(printf '%s\n' "$before") <(printf '%s\n' "$after") | sed '/^$/d; s/^/> /'
+}
+
 # ------------------------------------------------------------ host facts ----
 #
 # Captured once, before the sandbox exists, so every guard below can compare

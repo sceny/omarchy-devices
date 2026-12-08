@@ -13,6 +13,10 @@ import unittest
 HERE = os.path.dirname(os.path.abspath(__file__))
 SCRIPT = os.path.join(HERE, "..", "dev", "develop-sync")
 WORKFLOW = os.path.join(HERE, "..", ".github", "workflows", "release.yml")
+# A develop-harness run on a commit without this file runs it for dev/ only;
+# what reads the commit's own files is its own CI's (dev/sandbox.d/inside.sh).
+OWN_FILES = unittest.skipIf("tests/" + os.path.basename(__file__) in os.environ.get("SANDBOX_HARNESS_ADDED", "").split(),
+                            "the commit's own files, read by its own CI")
 ENV = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.com",
            GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@example.com", GIT_CONFIG_GLOBAL="/dev/null")
 
@@ -120,6 +124,7 @@ class DevelopSync(unittest.TestCase):
         self.assertNotEqual(done.returncode, 0)
         self.assertIn("git fetch origin develop", done.stderr)
 
+    @OWN_FILES
     def test_workflow_pushes_what_the_script_prints(self):
         with open(WORKFLOW) as handle:
             text = handle.read()

@@ -89,15 +89,21 @@ fi
 
 # The tests of that dev/ go with it (dev/sandbox.d/harness-tests): the commit's
 # own copies test the dev/ they were written with, which is not this one.
+# One the commit does not carry is a check it never had: it still tests dev/,
+# and its reads of the commit's own files (workflows, standing texts) are left
+# to the commit's own CI (SANDBOX_HARNESS_ADDED, each test's OWN_FILES).
 harness_tests() {
   [[ $HARNESS == develop && $REPO == sceny/omarchy-devices && -d /opt/harness/tests ]] || return 0
-  local path
+  local path added=()
   while IFS= read -r path; do
     [[ -z $path || $path == \#* ]] && continue
+    [[ -f $SRC/$path ]] || added+=("$path")
     rm -f "$SRC/$path"
     [[ -f /opt/harness/$path ]] && cp "/opt/harness/$path" "$SRC/$path"
   done <"$HARNESS_DEV/sandbox.d/harness-tests"
+  export SANDBOX_HARNESS_ADDED="${added[*]}"
   log "the harness's tests are develop's (dev/sandbox.d/harness-tests)"
+  ((${#added[@]} == 0)) || log "not on the commit, so its own files are not read by: ${added[*]}"
 }
 
 # dev/rig packages the tracked tree of a git checkout, so the rig units make
