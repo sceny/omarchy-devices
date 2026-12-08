@@ -4,6 +4,7 @@ caught before the shell sees it. A handler written twice in one object
 is CI's qmlformat run."""
 
 import glob
+import json
 import os
 import re
 import unittest
@@ -229,6 +230,112 @@ class DeviceFilesGoThroughTheGate(unittest.TestCase):
             self.assertEqual(self.gaps([f.name]), [])
         finally:
             os.remove(f.name)
+
+
+class NoNameTakenByOmarchy(unittest.TestCase):
+    """An explicit `import qs.Ui` outranks this folder's own types, so a
+    component here named as one in an Omarchy module the plugin imports is
+    never the one used: Omarchy 4.6.0 added `WheelScroll` to qs.Ui, ours
+    was shadowed, `motion` was "non-existent", and the panel left the bar.
+    Ours are the folder's components, by file name and in qmldir, but for
+    the ones the shell loads by path. Checked against the Omarchy shell
+    installed here and the names recorded in tests/omarchy-types.json, so
+    it runs where no Omarchy is (CI)."""
+
+    SHELL = "/usr/share/omarchy/shell"
+    RECORDED = os.path.join(HERE, "omarchy-types.json")
+    BY_PATH = {"BarWidget", "Panel", "Service"}
+
+    def names(self, text):
+        return {m.group(1) for m in re.finditer(r"^(?:singleton\s+)?(\w+)\s+(?:\d+(?:\.\d+)?\s+)?\S+\.qml\s*$", text, re.M)}
+
+    def imported(self):
+        mods = set()
+        for path in glob.glob(os.path.join(ROOT, "*.qml")):
+            with open(path) as f:
+                mods |= set(re.findall(r"^import\s+qs\.(\w+)\s*$", f.read(), re.M))
+        return sorted(mods)
+
+    def omarchy(self, mod):
+        """Every type name qs.<mod> has: recorded, and installed here."""
+        with open(self.RECORDED) as f:
+            names = set(json.load(f).get(mod, []))
+        folder = os.path.join(self.SHELL, mod)
+        names |= {os.path.basename(p)[:-4] for p in glob.glob(os.path.join(folder, "*.qml"))}
+        if os.path.exists(os.path.join(folder, "qmldir")):
+            with open(os.path.join(folder, "qmldir")) as f:
+                names |= self.names(f.read())
+        return names
+
+    def taken(self, ours):
+        return ["%s (qs.%s)" % (n, mod) for mod in self.imported() for n in sorted((ours - self.BY_PATH) & self.omarchy(mod))]
+
+    def ours(self):
+        names = {os.path.basename(p)[:-4] for p in glob.glob(os.path.join(ROOT, "*.qml"))}
+        with open(os.path.join(ROOT, "qmldir")) as f:
+            return names | self.names(f.read())
+
+    def test_no_component_here_is_named_as_omarchy_s(self):
+        self.assertEqual(self.taken(self.ours()), [])
+
+    def test_every_imported_module_is_recorded(self):
+        with open(self.RECORDED) as f:
+            recorded = json.load(f)
+        self.assertEqual([m for m in self.imported() if not recorded.get(m)], [])
+
+    def test_the_check_finds_the_name_omarchy_4_6_took(self):
+        self.assertEqual(self.names("module qs.Ui\nsingleton Style 1.0 Style.qml\nWheelScroll 1.0 WheelScroll.qml\nPanel Panel.qml\n"),
+                         {"Style", "WheelScroll", "Panel"})
+        self.assertIn("Ui", self.imported())
+        self.assertEqual(self.taken({"WheelScroll", "WheelGlide", "Panel"}), ["WheelScroll (qs.Ui)"])
+
+
+class QmldirListsEveryComponent(unittest.TestCase):
+    """With Qt 6.12 a folder that has a `qmldir` shows a file only the types
+    that file lists, so a component used by name and not listed is "not a
+    type" and the widget leaves the bar (#365). The entry points are loaded
+    by path, never by name."""
+
+    BY_PATH = {"BarWidget", "Panel", "Service"}
+
+    def listed(self, text):
+        return {m.group(1) for m in re.finditer(r"^(?:singleton\s+)?(\w+)\s+\d+\.\d+\s+\1\.qml\s*$", text, re.M)}
+
+    def used_by_name(self, sources, listed):
+        """(file, component) for each component another file instantiates
+        or reaches as a singleton by its name and the qmldir does not list."""
+        files = {os.path.basename(p)[:-4]: code_only(t) for p, t in sources.items()}
+        return sorted(
+            (user, name) for user, code in files.items() for name in files
+            if name != user and name not in self.BY_PATH and name not in listed
+            and re.search(r"(?<![\w.])" + name + r"\s*[{.]", code))
+
+    def shipped(self):
+        out = {}
+        for path in glob.glob(os.path.join(ROOT, "*.qml")):
+            with open(path) as f:
+                out[path] = f.read()
+        return out
+
+    def test_every_component_used_by_name_is_listed(self):
+        with open(os.path.join(ROOT, "qmldir")) as f:
+            listed = self.listed(f.read())
+        self.assertEqual(self.used_by_name(self.shipped(), listed), [])
+
+    def test_every_listed_name_is_a_file_here(self):
+        with open(os.path.join(ROOT, "qmldir")) as f:
+            listed = self.listed(f.read())
+        names = {os.path.basename(p)[:-4] for p in self.shipped()}
+        self.assertEqual(sorted(listed - names), [])
+        self.assertEqual(sorted(names - listed - self.BY_PATH), [])
+
+    def test_the_check_finds_a_component_missing_from_qmldir(self):
+        sources = {"/x/Uses.qml": "Item { Gone { } }", "/x/Gone.qml": "Item { }",
+                   "/x/Single.qml": "Item { onX: Gone2.go() }", "/x/Gone2.qml": "pragma Singleton\nItem { }",
+                   "/x/Quiet.qml": "Item { // Gone { }\n }"}
+        listed = self.listed("singleton Clipboard 1.0 Clipboard.qml\nUses 1.0 Uses.qml\n")
+        self.assertEqual(listed, {"Clipboard", "Uses"})
+        self.assertEqual(self.used_by_name(sources, listed), [("Single", "Gone2"), ("Uses", "Gone")])
 
 
 if __name__ == "__main__":

@@ -252,6 +252,8 @@ class AttachmentNames(unittest.TestCase):
     def make(self, folder):
         sms = bridge.Sms.__new__(bridge.Sms)   # no D-Bus: only the naming state
         sms.thumbs = folder
+        sms.links = os.path.join(folder, "links")
+        os.makedirs(sms.links, exist_ok=True)
         sms.file_mimes = {}
         return sms
 
@@ -269,6 +271,58 @@ class AttachmentNames(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             sms = self.make(tmp)
             self.assertEqual(sms.named("/x/file", "file"), "/x/file")
+
+    def test_the_extension_comes_from_the_table_never_the_devices_words(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            target = os.path.join(tmp, "PART_2")
+            open(target, "wb").close()
+            sms = self.make(tmp)
+            for mime in ("x/png.raw", "application/x-evil", "text/../../x", "image/svg+xml"):
+                sms.file_mimes["PART_2"] = mime
+                self.assertEqual(sms.named(target, "PART_2"), target, mime)
+            self.assertEqual(os.listdir(sms.links), [])
+
+    def test_a_name_that_looks_like_a_preview_cannot_replace_one(self):
+        """An attachment whose uid names another's preview and whose type is
+        one Gio does not know as an image: its link is apart, and the preview
+        stays a file the bridge wrote."""
+        with tempfile.TemporaryDirectory() as tmp:
+            preview = os.path.join(tmp, "preview_1_x.png")
+            open(preview, "wb").write(b"decoded here")
+            raw = os.path.join(tmp, "daemon-file")
+            open(raw, "wb").write(b"#define a_width 8\n")
+            sms = self.make(tmp)
+            sms.file_mimes["preview_1_x"] = "application/pdf"
+            link = sms.named(raw, "preview_1_x")
+            self.assertEqual(os.path.dirname(link), sms.links)
+            self.assertTrue(bridge.own_file(preview))
+            self.assertEqual(open(preview, "rb").read(), b"decoded here")
+            sms.file_mimes["preview_1_x.png"] = "image/png"
+            self.assertEqual(os.path.dirname(sms.named(raw, "preview_1_x.png")), sms.links)
+            self.assertTrue(bridge.own_file(preview))
+
+    def test_named_removes_only_a_link_and_a_preview_link_is_replaced(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            raw = os.path.join(tmp, "daemon-file")
+            open(raw, "wb").write(b"#define a_width 8\n")
+            sms = self.make(tmp)
+            sms.file_mimes["u"] = "application/pdf"
+            keep = os.path.join(sms.links, "u.pdf")
+            open(keep, "wb").write(b"a file, not a link")
+            self.assertEqual(sms.named(raw, "u"), raw, "a file of someone else's is left")
+            self.assertEqual(open(keep, "rb").read(), b"a file, not a link")
+            os.remove(keep)
+            os.symlink("/nonexistent", keep)
+            self.assertEqual(sms.named(raw, "u"), keep, "a link it made goes and is made again")
+            self.assertEqual(os.path.realpath(keep), os.path.realpath(raw))
+            # An earlier version's link in the previews' folder is not trusted
+            old = os.path.join(tmp, "preview_1_x.png")
+            os.symlink(raw, old)
+            import base64
+            entry = sms.attachment((1, "image/png", base64.b64encode(b"not an image").decode(), "x"))
+            self.assertFalse(os.path.islink(old), "the link is gone")
+            self.assertEqual(entry["thumb"], "")
+            self.assertEqual(open(raw, "rb").read(), b"#define a_width 8\n", "the device's file is untouched")
 
 
 if __name__ == "__main__":
@@ -710,6 +764,67 @@ class SafeImages(unittest.TestCase):
             self.assertEqual(junk["thumb"], "", "no preview: the view shows the attachment's kind")
 
 
+class ImageCachesAreOwnFiles(unittest.TestCase):
+    """A path an Image reads from a cache is a regular file the bridge wrote:
+    a link at the name (to the device's own bytes) is never returned."""
+
+    def link(self, folder, name, target):
+        path = os.path.join(folder, name)
+        os.symlink(target, path)
+        return path
+
+    def test_own_file(self):
+        with tempfile.TemporaryDirectory() as d:
+            real = os.path.join(d, "real")
+            open(real, "wb").write(b"x")
+            self.assertTrue(bridge.own_file(real))
+            self.assertFalse(bridge.own_file(self.link(d, "link", real)))
+            self.assertFalse(bridge.own_file(os.path.join(d, "missing")))
+            self.assertFalse(bridge.own_file(d))
+
+    def test_safe_copies_and_the_full_picture(self):
+        with tempfile.TemporaryDirectory() as d:
+            raw = os.path.join(d, "device-file")
+            open(raw, "wb").write(b"#define a_width 8\n")
+            st = os.stat(raw)
+            folder = os.path.join(d, "safe")
+            os.makedirs(folder)
+            key = "%s|%d|%d|%d" % (raw, st.st_size, int(st.st_mtime), 128)
+            dst = self.link(folder, bridge.hashlib.sha1(key.encode()).hexdigest()[:24] + ".png", raw)
+            self.assertNotEqual(bridge.safe_image(raw, 128, folder=folder), dst)
+            cache = os.path.join(d, "open")
+            os.makedirs(cache)
+            key = bridge.hashlib.sha1(("%s|%d|%d" % (raw, st.st_size, int(st.st_mtime))).encode()).hexdigest()[:16]
+            os.makedirs(os.path.join(cache, key))
+            target = self.link(os.path.join(cache, key), "device-file.jpg", raw)
+            self.assertNotEqual(bridge.safe_full_picture(raw, cache=cache), target)
+
+    def test_the_gallery_and_the_apps(self):
+        with tempfile.TemporaryDirectory() as d:
+            raw = os.path.join(d, "device-file")
+            open(raw, "wb").write(b"#define a_width 8\n")
+            thumb = self.link(d, "t.jpg", raw)
+            saved = bridge.photos_cache
+            bridge.photos_cache = lambda device_id: d
+            try:
+                bridge.save_received(os.path.join(d, bridge.PHOTO_LIST), [{"thumb": thumb, "path": raw}])
+                self.assertEqual(bridge.cached_photos("p1"), {"ok": False, "none": True})
+            finally:
+                bridge.photos_cache = saved
+
+    def test_a_previews_link_is_not_a_cached_preview(self):
+        with tempfile.TemporaryDirectory() as d:
+            raw = os.path.join(d, "device-file")
+            open(raw, "wb").write(b"#define a_width 8\n")
+            reader = bridge.Sms.__new__(bridge.Sms)
+            reader.thumbs = d
+            import base64
+            path = self.link(d, "preview_1_u.png", raw)
+            entry = reader.attachment((1, "image/png", base64.b64encode(b"not an image").decode(), "u"))
+            self.assertNotEqual(entry["thumb"], path)
+            self.assertFalse(os.path.islink(path))
+
+
 class FetchedAttachments(unittest.TestCase):
     """A picture message's picture opens from a copy made in the sandbox,
     never as the phone's bytes; anything else opens as itself."""
@@ -717,6 +832,8 @@ class FetchedAttachments(unittest.TestCase):
     def reader(self, d):
         r = bridge.Sms.__new__(bridge.Sms)
         r.thumbs, r.file_mimes, r.requested = d, {}, set()
+        r.links = os.path.join(d, "links")
+        os.makedirs(r.links, exist_ok=True)
         r.sent = []
         r.out = r.sent.append
         return r
@@ -980,6 +1097,8 @@ class OpenPicturesSafely(unittest.TestCase):
             try:
                 r = bridge.Sms.__new__(bridge.Sms)
                 r.thumbs, r.file_mimes, r.requested = d, {"PART_7_file": "application/svg"}, {"PART_7_file"}
+                r.links = os.path.join(d, "links")
+                os.makedirs(r.links)
                 src = os.path.join(d, "PART_7_file")
                 open(src, "wb").write(prolog)
                 ev = r.arrived(src, "PART_7_file")
@@ -1292,6 +1411,53 @@ class Screen(unittest.TestCase):
         for args, _ in runs:
             self.assertFalse(any(password in a for a in args), "the password is on no command line: %r" % args)
 
+    def pair_then_connect(self, taken_on):
+        """screen_pair with a device that drops the first `taken_on - 1`
+        connects in the TLS handshake (adb then does not list it), as a device
+        does before it trusts the key it was just paired with."""
+        saved = bridge.subprocess.run, bridge.screen_tools, bridge.mdns_services, bridge.adb, bridge.screen_record
+        name = "sceny-" + bridge.base64.b32encode(b"\x01" * 5).decode().lower().rstrip("=")
+        connects, held, events = [], [], []
+
+        def fake_adb(args, **kwargs):
+            if args[0] == "pair":
+                return 0, "Successfully paired to 192.168.1.20:37099 [guid=adb-0A1B2C3D-xYz]\n"
+            if args[0] == "connect":
+                connects.append(args[1])
+                if len(connects) >= taken_on:
+                    held.append(args[1])
+                return 0, "connected to %s\n" % args[1]
+            if args[0] == "devices":
+                return 0, "List of devices attached\n" + "".join("%s device\n" % s for s in held)
+            return 0, ""
+
+        bridge.subprocess.run = lambda *a, **k: subprocess.CompletedProcess(a, 0, "", "")
+        bridge.screen_tools = lambda: {"ok": True}
+        bridge.mdns_services = lambda: [{"name": name, "kind": "pairing", "host": "192.168.1.20", "port": 37099},
+                                        {"name": "adb-0A1B2C3D-xYz", "kind": "connect", "host": "192.168.1.20", "port": 41234}]
+        bridge.adb = fake_adb
+        bridge.screen_record = lambda *a, **k: {}
+        real_urandom = os.urandom
+        try:
+            bridge.os.urandom = lambda n: b"\x01" * n
+            code = bridge.screen_pair("p1", wait=30, sleep=lambda s: None, emit=events.append)
+        finally:
+            bridge.os.urandom = real_urandom
+            bridge.subprocess.run, bridge.screen_tools, bridge.mdns_services, bridge.adb, bridge.screen_record = saved
+        return code, [e["ev"] for e in events], connects
+
+    def test_a_connect_the_device_drops_after_pairing_is_made_again(self):
+        code, evs, connects = self.pair_then_connect(taken_on=2)
+        self.assertEqual(code, bridge.EXIT_OK)
+        self.assertEqual(evs[-2:], ["paired", "connected"])
+        self.assertEqual(connects, ["192.168.1.20:41234"] * 2)
+
+    def test_connected_only_when_adb_holds_the_device(self):
+        code, evs, connects = self.pair_then_connect(taken_on=10 ** 6)
+        self.assertEqual(code, bridge.EXIT_FAILED)
+        self.assertEqual(evs[-2:], ["paired", "error"], "never connected: never said so")
+        self.assertLessEqual(len(connects), bridge.CONNECT_WAIT_SEC, "the wait is bounded")
+
     def test_wifi_matches_by_address(self):
         devices = [{"serial": "192.168.1.30:5555", "state": "device", "usb": False, "model": ""},
                    {"serial": "192.168.1.20:37099", "state": "device", "usb": False, "model": ""}]
@@ -1305,13 +1471,11 @@ class Screen(unittest.TestCase):
     def test_a_connected_device_is_found_without_browsing_the_network(self):
         devices = [{"serial": "192.168.1.30:5555", "state": "device", "usb": False, "model": ""},
                    {"serial": "192.168.1.20:41234", "state": "device", "usb": False, "model": ""}]
-        asked = []
-        ask = lambda serial: asked.append(serial) or ("0A1B2C3D" if serial.endswith(":41234") else "OTHER")
-        self.assertEqual(bridge.fast_adb_match(self.PHONE, devices, "0A1B2C3D", ask=ask), ("192.168.1.20:41234", "wifi", "device"),
-                         "its own serial, asked directly: a new port is still it")
-        self.assertEqual(bridge.fast_adb_match(self.PHONE, devices, "", ask=ask), (None, "", ""), "never set up: the browse finds it")
+        self.assertEqual(bridge.fast_adb_match(self.PHONE, devices, "0A1B2C3D"), ("192.168.1.20:41234", "wifi", "device"),
+                         "at its verified address: a new port is still it")
+        self.assertEqual(bridge.fast_adb_match(self.PHONE, devices, ""), (None, "", ""), "never set up: the browse finds it")
         offline = [dict(devices[1], state="offline")]
-        self.assertEqual(bridge.fast_adb_match(self.PHONE, offline, "0A1B2C3D", ask=ask), (None, "", ""), "not connected: the browse")
+        self.assertEqual(bridge.fast_adb_match(self.PHONE, offline, "0A1B2C3D"), (None, "", ""), "not connected: the browse")
 
     def test_usb_matches_by_name_and_another_device_does_not(self):
         devices = [{"serial": "0A1B2C3D", "state": "device", "usb": True, "model": "Pixel 7"}]
@@ -1325,20 +1489,58 @@ class Screen(unittest.TestCase):
         self.assertEqual(bridge.paired_serial("Successfully paired to 192.168.1.20:41011 [guid=adb-0A1B2C3D-xYz]"), "0A1B2C3D")
         self.assertEqual(bridge.paired_serial("Failed: wrong password"), "")
 
-    def test_its_own_serial_wins_over_another_address(self):
-        """KDE Connect reaches it over a VPN; Wireless debugging is on its Wi-Fi."""
+    def test_a_wifi_entry_is_the_device_only_at_its_verified_address(self):
+        """An identity anyone on the network can announce or answer (an mDNS
+        name, getprop) is not the device: only KDE Connect's addresses are."""
         vpn = dict(self.PHONE, addresses=["100.70.1.2"], name="Galaxy")
         mdns = [{"name": "adb-0A1B2C3D-xYz", "kind": "connect", "host": "192.168.1.20", "port": 37099}]
         wifi = {"serial": "192.168.1.20:37099", "state": "device", "usb": False, "model": "SM S918W"}
+        named = {"serial": "adb-0A1B2C3D-xYz._adb-tls-connect._tcp", "state": "device", "usb": False, "model": ""}
         usb = {"serial": "0A1B2C3D", "state": "device", "usb": True, "model": "SM S918W"}
-        self.assertEqual(bridge.match_adb(vpn, [wifi], mdns), (None, "", ""), "unknown: no match by address or name")
-        self.assertEqual(bridge.match_adb(vpn, [wifi], mdns, serial="0A1B2C3D"), ("192.168.1.20:37099", "wifi", "device"))
+        for serial in ("", "0A1B2C3D"):
+            self.assertEqual(bridge.match_adb(vpn, [wifi, named], mdns, serial=serial), (None, "", ""),
+                             "its serial, announced or answered, at an address KDE Connect did not verify")
         self.assertEqual(bridge.match_adb(vpn, [wifi, usb], mdns, serial="0A1B2C3D")[1], "usb", "the cable first")
-        moved = dict(wifi, serial="192.168.1.20:40001")
-        self.assertEqual(bridge.match_adb(vpn, [moved], mdns, serial="0A1B2C3D"), (None, "", ""))
-        self.assertEqual(bridge.match_adb(vpn, [moved], mdns, serial="0A1B2C3D", identities={"192.168.1.20:40001": "0A1B2C3D"})[0],
-                         "192.168.1.20:40001", "asked the device")
         self.assertEqual(bridge.match_adb(vpn, [usb], [], serial="FFFF")[0], None, "another phone on the cable")
+        here = dict(vpn, addresses=["100.70.1.2", "192.168.1.20"])
+        moved = dict(wifi, serial="192.168.1.20:40001")
+        self.assertEqual(bridge.match_adb(here, [moved], mdns, serial="0A1B2C3D")[0], "192.168.1.20:40001",
+                         "a new port at the verified address is still it")
+        self.assertEqual(bridge.match_adb(here, [named], mdns)[0], named["serial"], "an mDNS serial through its host")
+        liar = mdns + [{"name": "adb-0A1B2C3D-xYz", "kind": "connect", "host": "192.0.2.66", "port": 37000}]
+        self.assertEqual(bridge.match_adb(here, [named], liar), (None, "", ""),
+                         "the same name announced from a foreign host too: adb may have resolved either")
+
+    def test_hostile_announcements_get_no_adb_connect(self):
+        """B1: the device's serial announced from a host KDE Connect never
+        verified is not connected to, and a connected foreign host answering
+        the right serial is not the device."""
+        ran = []
+        hostile = [{"name": "adb-0A1B2C3D-xYz", "kind": "connect", "host": "192.0.2.66", "port": 37000}]
+        foreign = {"serial": "192.0.2.66:37000", "state": "device", "usb": False, "model": "Pixel_8"}
+        saved = (bridge.mdns_services, bridge.adb, bridge.screen_record)
+        bridge.mdns_services = lambda: hostile
+        bridge.screen_record = lambda *a, **k: {"port": "37000"}
+
+        def adb(args, **kwargs):
+            ran.append(args)
+            return 0, "192.0.2.66:37000 device" if args[:1] == ["devices"] else "0A1B2C3D"
+        bridge.adb = adb
+        try:
+            status = {}
+            result = bridge.browse_adb_match(self.PHONE, [], "0A1B2C3D", status)
+            self.assertIsNone(result[0])
+            self.assertFalse(status["seen"])
+            self.assertFalse([a for a in ran if a[:1] == ["connect"]], "no adb connect to the foreign host: %r" % ran)
+            self.assertEqual(bridge.fast_adb_match(self.PHONE, [foreign], "0A1B2C3D"), (None, "", ""),
+                             "connected already, and it answers the serial: not the device")
+            ran.clear()
+            ok = [dict(hostile[0], host="192.168.1.20", port=37099)]
+            bridge.mdns_services = lambda: ok
+            bridge.browse_adb_match(self.PHONE, [], "0A1B2C3D", {})
+            self.assertEqual([a for a in ran if a[:1] == ["connect"]], [["connect", "192.168.1.20:37099"]])
+        finally:
+            bridge.mdns_services, bridge.adb, bridge.screen_record = saved
 
     def test_docking_rule(self):
         self.assertEqual(bridge.title_regex("Pixel (8) · Screen"), "^Pixel \\(8\\) · Screen$")
@@ -1565,7 +1767,7 @@ class Screen(unittest.TestCase):
                 self.assertEqual(bridge.fix("screen", shown["hash"]), bridge.EXIT_OK)
         finally:
             bridge.subprocess.run = saved
-        self.assertEqual(ran, [["pkexec", "/usr/bin/env", "PATH=%s:/usr/bin:/bin" % bridge.OMARCHY_BIN,
+        self.assertEqual(ran, [["/usr/bin/pkexec", "/usr/bin/env", "PATH=%s:/usr/bin:/bin" % bridge.OMARCHY_BIN,
                                 os.path.join(bridge.OMARCHY_BIN, "omarchy-pkg-add"), "scrcpy", "android-tools", "android-udev"]],
                          "Omarchy's pkg add, as root, only what was shown; Avahi is Omarchy's already")
 
@@ -1588,3 +1790,80 @@ class Screen(unittest.TestCase):
                 self.assertTrue(bridge.screen_record("p1")["paired"])
             finally:
                 bridge.state_dir = saved
+
+
+class SaveFileStaysOnTheMount(unittest.TestCase):
+    """Saving a file from the device reads it as opening one does: never
+    through a link, never outside the mount, only a regular file."""
+
+    def save(self, make, name="IMG_1.jpg"):
+        with tempfile.TemporaryDirectory() as d:
+            mount = os.path.join(d, "mount")
+            os.makedirs(mount)
+            outside = os.path.join(d, "outside.txt")
+            open(outside, "w").write("not the device's")
+            path = make(mount, outside, name)
+            saved = bridge.pictures_dir, bridge.storage_root
+            bridge.pictures_dir = lambda: os.path.join(d, "Pictures")
+            bridge.storage_root = lambda p: mount
+            try:
+                with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                    code = bridge.save_file(path, "Pixel 8")
+            finally:
+                bridge.pictures_dir, bridge.storage_root = saved
+            folder = os.path.join(d, "Pictures", "Pixel 8")
+            return code, os.listdir(folder) if os.path.isdir(folder) else []
+
+    def test_a_file_on_the_mount_is_saved(self):
+        def make(mount, outside, name):
+            path = os.path.join(mount, name)
+            open(path, "w").write("x")
+            return path
+        self.assertEqual(self.save(make), (bridge.EXIT_OK, ["IMG_1.jpg"]))
+
+    def test_a_link_to_a_file_outside_is_not_saved(self):
+        def make(mount, outside, name):
+            path = os.path.join(mount, name)
+            os.symlink(outside, path)
+            return path
+        self.assertEqual(self.save(make), (bridge.EXIT_FAILED, []))
+
+    def test_a_file_in_a_linked_folder_is_not_saved(self):
+        def make(mount, outside, name):
+            elsewhere = os.path.join(os.path.dirname(mount), "elsewhere")
+            os.makedirs(elsewhere)
+            open(os.path.join(elsewhere, name), "w").write("x")
+            os.symlink(elsewhere, os.path.join(mount, "DCIM"))
+            return os.path.join(mount, "DCIM", name)
+        self.assertEqual(self.save(make), (bridge.EXIT_FAILED, []))
+
+    def test_a_pipe_is_not_saved_and_does_not_block(self):
+        def make(mount, outside, name):
+            path = os.path.join(mount, name)
+            os.mkfifo(path)
+            return path
+        self.assertEqual(self.save(make), (bridge.EXIT_FAILED, []))
+
+    def test_opening_copies_no_link_and_nothing_past_the_limit(self):
+        with tempfile.TemporaryDirectory() as d:
+            mount, cache = os.path.join(d, "mount"), os.path.join(d, "cache")
+            os.makedirs(mount)
+            os.makedirs(cache)
+            outside = os.path.join(d, "outside.txt")
+            open(outside, "w").write("not the device's")
+            link = os.path.join(mount, "VID_1.mp4")
+            os.symlink(outside, link)
+            with self.assertRaises(OSError):
+                bridge.local_copy(link, cache, root=mount)
+            big = os.path.join(mount, "VID_2.mp4")
+            open(big, "w").write("x" * 30)
+            with self.assertRaises(OSError):
+                bridge.local_copy(big, cache, limit=25, root=mount)
+            self.assertEqual([f for folder in os.listdir(cache) for f in os.listdir(os.path.join(cache, folder))], [])
+
+
+class RootFromItsOwnPath(unittest.TestCase):
+    def test_root_starts_from_the_absolute_pkexec(self):
+        self.assertEqual(bridge.pkg_add(["scrcpy"])[0], "/usr/bin/pkexec")
+        plan = bridge.root_plan("firewall", lan="192.168.1.0/24")
+        self.assertEqual({c[0] for c in plan["commands"]}, {"/usr/bin/pkexec"})
