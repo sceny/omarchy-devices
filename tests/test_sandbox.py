@@ -16,6 +16,7 @@ real container; this one runs in CI, where there is no podman.
 """
 
 import calendar
+import glob
 import importlib.util
 import io
 import json
@@ -771,7 +772,67 @@ class Profiles(unittest.TestCase):
         self.assertNotIn("--network=host", self.script)
 
 
-DEVSIDE = os.path.join(ROOT, "dev", "sandbox.d", "devside.sh")
+HARNESS_TESTS = os.path.join(ROOT, "dev", "sandbox.d", "harness-tests")
+INSIDE = os.path.join(ROOT, "dev", "sandbox.d", "inside.sh")
+
+
+class HarnessTestsGoWithTheHarness(unittest.TestCase):
+    """A develop-harness run swaps the commit's dev/ for develop's; the tests of
+    dev/ go with it, or a candidate's own copies judge a dev/ they were not
+    written for (R3 on 1.0.0: 32 failures, every one a test of dev/)."""
+
+    # Tests that start "dev/..." and stay the commit's, with why.
+    NOT_THE_HARNESS = {
+        "tests/test_counting_review.py": "it also reads the commit's own .github/workflows/counting-review.yml",
+    }
+
+    @classmethod
+    def setUpClass(cls):
+        with open(HARNESS_TESTS) as f:
+            cls.listed = [l for l in f.read().splitlines() if l and not l.startswith("#")]
+        with open(SANDBOX) as f:
+            cls.script = f.read()
+        with open(INSIDE) as f:
+            cls.inside = f.read()
+        with open(CONTAINERFILE) as f:
+            text = f.read()
+        parts = re.split(r"(?m)^FROM .* AS ([\w-]+)$", text)
+        cls.stages = {k: re.sub(r"(?m)^#.*$", "", v) for k, v in zip(parts[1::2], parts[2::2])}
+
+    def test_every_listed_test_is_a_test_of_this_tree(self):
+        self.assertTrue(self.listed)
+        for path in self.listed:
+            with self.subTest(path=path):
+                self.assertRegex(path, r"^tests/test_\w+\.py$")
+                self.assertTrue(os.path.isfile(os.path.join(ROOT, path)))
+
+    def test_every_test_of_a_dev_script_is_listed_or_says_why_not(self):
+        for path in sorted(glob.glob(os.path.join(ROOT, "tests", "test_*.py"))):
+            rel = os.path.relpath(path, ROOT)
+            with open(path) as f:
+                first = f.readline()
+            if first.startswith('"""dev/'):
+                with self.subTest(path=rel):
+                    self.assertTrue(rel in self.listed or rel in self.NOT_THE_HARNESS, f"{rel} tests dev/: list it in dev/sandbox.d/harness-tests")
+
+    def test_the_build_takes_them_from_the_commit_of_its_dev(self):
+        body = self.script.split("build_images() (")[1].split("\n)\n")[0]
+        self.assertIn('git -C "$SB_REPO_ROOT" archive "$sha" -- "${tests[@]}"', body)
+        self.assertIn('mkdir -p "$ctx/harness/tests"', body)
+        self.assertLess(body.index('archive "$sha" dev'), body.index('archive "$sha" -- "${tests[@]}"'))
+
+    def test_the_devices_image_carries_them(self):
+        self.assertIn("COPY harness/tests/ /opt/harness/tests/", self.stages["devices"])
+
+    def test_unit_bridge_runs_the_harness_copies_on_a_develop_run_only(self):
+        fn = self.inside.split("harness_tests() {")[1].split("\n}\n")[0]
+        self.assertIn("$HARNESS == develop && $REPO == sceny/omarchy-devices", fn)
+        self.assertIn('done <"$HARNESS_DEV/sandbox.d/harness-tests"', fn)
+        body = self.inside[self.inside.index("unit-bridge)\n"):]
+        self.assertLess(body.index("harness_tests ||"), body.index("python3 -m unittest"))
+
+
+DEVSIDE =os.path.join(ROOT, "dev", "sandbox.d", "devside.sh")
 TREE_TAR = os.path.join(ROOT, "dev", "sandbox.d", "tree_tar.py")
 
 

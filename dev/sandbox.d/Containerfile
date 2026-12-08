@@ -94,8 +94,10 @@ RUN set -e; caps() { find / -xdev -type f -perm /111 -exec getcap {} +; }; \
     caps | while IFS= read -r line; do setcap -r "${line%% cap_*}"; done; \
     left=$(caps); [ -z "$left" ] || { echo "file capabilities left: $left" >&2; exit 1; }
 
-# Sceny's own develop, dev/ only: the harness a run uses, never the commit's.
+# Sceny's own develop, dev/ and the tests of it (dev/sandbox.d/harness-tests):
+# the harness a run uses, never the commit's.
 COPY harness/dev/ /opt/harness/dev/
+COPY harness/tests/ /opt/harness/tests/
 LABEL org.sceny.sandbox.profile="devices" org.sceny.sandbox.harness="unset"
 
 # ---- Paperclip: its server (the CLI), Postgres and the rig's tools; no Android ----

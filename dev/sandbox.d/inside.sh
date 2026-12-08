@@ -87,6 +87,19 @@ if [[ $HARNESS == develop && $OWN_DEV == 1 ]]; then
   cp -a "$HARNESS_DEV" "$SRC/dev"
 fi
 
+# The tests of that dev/ go with it (dev/sandbox.d/harness-tests): the commit's
+# own copies test the dev/ they were written with, which is not this one.
+harness_tests() {
+  [[ $HARNESS == develop && $REPO == sceny/omarchy-devices && -d /opt/harness/tests ]] || return 0
+  local path
+  while IFS= read -r path; do
+    [[ -z $path || $path == \#* ]] && continue
+    rm -f "$SRC/$path"
+    [[ -f /opt/harness/$path ]] && cp "/opt/harness/$path" "$SRC/$path"
+  done <"$HARNESS_DEV/sandbox.d/harness-tests"
+  log "the harness's tests are develop's (dev/sandbox.d/harness-tests)"
+}
+
 # dev/rig packages the tracked tree of a git checkout, so the rig units make
 # one (the archive is files only), as does pc-tests; -f because the commit's own .gitignore would
 # otherwise drop files the commit tracks.
@@ -140,7 +153,10 @@ collect_rig() {
 status=0
 case $UNIT in
 unit-model) unit unit-model bash -c 'node --test tests/*.test.js' || status=$? ;;
-unit-bridge) unit unit-bridge bash -c 'python3 -m unittest discover -s tests -v' || status=$? ;;
+unit-bridge)
+  harness_tests || exit "$E_PREPARE"
+  unit unit-bridge python3 -m unittest discover -s tests -v || status=$?
+  ;;
 gha-tests) unit gha-tests node --test test/ || status=$? ;;
 qml-parse)
   unit qml-parse bash -c 'fmt=/usr/lib/qt6/bin/qmlformat; for f in *.qml; do "$fmt" "$f" >/dev/null || { echo "$f does not parse"; exit 1; }; done' || status=$?

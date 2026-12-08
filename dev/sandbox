@@ -637,6 +637,14 @@ build_images() ( # <sha> <devices|paperclipai|all> [paperclipai sha]
   mkdir -p "$ctx/harness"
   git -C "$SB_REPO_ROOT" archive "$sha" dev | tar -x -C "$ctx/harness"
   cp "$ctx/harness/dev/sandbox.d/Containerfile" "$ctx/Containerfile"
+  # The harness's own tests, from the same commit as its dev/ (the devices image).
+  mkdir -p "$ctx/harness/tests"
+  local tests
+  mapfile -t tests < <(grep -Ev '^(#|$)' "$ctx/harness/dev/sandbox.d/harness-tests" 2>/dev/null)
+  if ((${#tests[@]})); then
+    git -C "$SB_REPO_ROOT" archive "$sha" -- "${tests[@]}" | tar -x -C "$ctx/harness" ||
+      die "build: the harness tests named in dev/sandbox.d/harness-tests are not all at ${sha:0:12}"
+  fi
 
   if [[ $profile == all || $profile == paperclipai ]]; then
     mkdir -p "$ctx/harness-paperclipai"

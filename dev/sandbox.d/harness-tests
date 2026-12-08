@@ -1,0 +1,16 @@
+# The tests of the harness: each tests dev/ (the plugin's files only as data
+# it reads), so it belongs to the dev/ it was written with. A develop-harness run
+# replaces the commit's dev/ with develop's, and with it these files: the
+# image carries them from the commit its dev/ came from (`dev/sandbox build`),
+# and unit-bridge runs those copies (dev/sandbox.d/inside.sh). A commit's own
+# copies test its own dev/, which its CI runs. One path per line.
+tests/test_develop_sync.py
+tests/test_hostile_cleanup.py
+tests/test_loaded_code.py
+tests/test_public_text.py
+tests/test_regression.py
+tests/test_release_hold.py
+tests/test_release_prepare.py
+tests/test_rig.py
+tests/test_sandbox.py
+tests/test_shell_argv.py
