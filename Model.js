@@ -3586,10 +3586,29 @@ var KEYS = [
 function keyCaps(keys) {
   return String(keys).split(" ").filter(function(c) { return c !== "" })
 }
+// A key line as Omarchy's own shortcut sheets draw it: a cap per key, a
+// combination's keys side by side ("Shift+J": Shift J), and "/" between
+// alternatives: where the line has "·", and between two keys when one of
+// them is a combination ("Shift+J Shift+K": Shift J / Shift K). Each token is
+// { text, sep } (sep: the "/" between caps).
+function keyTokens(keys) {
+  var caps = keyCaps(keys)
+  var out = []
+  var combo = function(c) { return c.length > 1 && c.indexOf("+") > 0 }
+  for (var i = 0; i < caps.length; i++) {
+    var c = caps[i]
+    if (c === "·") { out.push({ text: "/", sep: true }); continue }
+    var prev = i > 0 ? caps[i - 1] : ""
+    if (prev !== "" && prev !== "·" && (combo(prev) || combo(c))) out.push({ text: "/", sep: true })
+    var parts = combo(c) ? c.split("+") : [c]
+    for (var j = 0; j < parts.length; j++) out.push({ text: parts[j], sep: false })
+  }
+  return out
+}
 function keysRows() {
   return KEYS.map(function(g) {
     return { kind: "keyGroup", key: g.group, group: g.group, summary: g.summary, place: g.place,
-             items: g.keys.map(function(k) { return { keys: k[0], caps: keyCaps(k[0]), label: k[1] } }) }
+             items: g.keys.map(function(k) { return { keys: k[0], caps: keyCaps(k[0]), tokens: keyTokens(k[0]), label: k[1] } }) }
   })
 }
 // The group for where the user is (`ctx`: page "main" | "messages" | "contacts"

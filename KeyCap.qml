@@ -2,26 +2,29 @@ import QtQuick
 import qs.Commons
 
 // One key, drawn as a key cap. The Keys overlay and the Screen and apps page
-// both draw their keys with this, so a key reads the same everywhere.
+// both draw their keys with this, so a key reads the same everywhere: the
+// key in the theme's accent on a faint cap, as Omarchy's own shortcut sheets
+// draw it.
 Rectangle {
   id: cap
   property string label: ""
   property color foreground: Color.foreground
+  property color accent: Color.accent
   property string fontFamily: Style.font.family
 
-  width: capText.implicitWidth + Style.space(10)
+  width: Math.max(height, capText.implicitWidth + Style.space(10))
   height: capText.implicitHeight + Style.space(4)
   radius: Style.space(3)
-  color: Qt.rgba(foreground.r, foreground.g, foreground.b, 0.08)
+  color: Qt.rgba(foreground.r, foreground.g, foreground.b, 0.05)
   border.width: 1
-  border.color: Qt.rgba(foreground.r, foreground.g, foreground.b, 0.22)
+  border.color: Qt.rgba(accent.r, accent.g, accent.b, 0.35)
 
   Text {
     id: capText
     anchors.centerIn: parent
     textFormat: Text.PlainText
     text: cap.label
-    color: cap.foreground
+    color: cap.accent
     font.family: cap.fontFamily
     font.pixelSize: Style.font.caption
   }

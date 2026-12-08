@@ -4112,6 +4112,16 @@ Panel {
       // ---- Keys (#352): every key, over the page the user is on. The page
       //      under it keeps the keyboard, so a key can be tried while the list
       //      stays in reach ----
+      // Under it, the page dims as Omarchy's own overlays dim what they
+      // cover (the theme's scrim); its keys and clicks still reach the page.
+      Rectangle {
+        anchors.fill: parent
+        z: 9
+        visible: keysCard.visible
+        radius: Style.cornerRadius
+        color: Color.menu.scrim
+        opacity: keysCard.opacity
+      }
       KeysOverlay {
         id: keysCard
         z: 10
@@ -4126,7 +4136,8 @@ Panel {
         motion: root.motion
         animate: root.keysOpen && opacity > 0.99
         foreground: root.foreground
-        panelBackground: root.bar ? root.bar.background : Color.background
+        // Omarchy's popups surface: its colour and transparency follow the theme.
+        panelBackground: Color.popups.background
         fontFamily: root.fontFamily
         onGroupClicked: function(i) { root.keysClicked(i) }
         onOpenRequested: function(i) { root.keysOpenGroup(i) }
