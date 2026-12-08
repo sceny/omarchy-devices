@@ -247,6 +247,23 @@ header_shots() {
     clear_toasts || return 1
     sleep 1
     dev/rig screenshot "$OUT_DIR/headers-open.png" || return 1
+    # The open page can be taller than the screen, which leaves the last
+    # headers below its edge: each section is shot open on its own, the others
+    # folded above it, so every open header is on the screen once.
+    for key in "${sections[@]}"; do
+        fold_to "$key" true || { echo "$key did not fold"; return 1; }
+    done
+    for key in "${sections[@]}"; do
+        fold_to "$key" false || { echo "$key did not open"; return 1; }
+        clear_toasts || return 1
+        sleep 1
+        dev/rig screenshot "$OUT_DIR/headers-open-$key.png" || return 1
+        fold_to "$key" true || { echo "$key did not fold"; return 1; }
+    done
+    for key in "${sections[@]}"; do
+        fold_to "$key" false || { echo "$key did not open"; return 1; }
+    done
+    clear_toasts
 }
 
 # The upgrade a user gets (docs/internals/releasing.md, *Cold install and
@@ -398,16 +415,16 @@ grep -q 'mouse gestures not measured' "$OUT_DIR/clip-check.log" &&
 
 measured "Versions recorded" \
     "The run records the Quickshell and Qt versions it tested" \
-    "quickshell --version, pacman -Q qt6-base" "versions.txt" \
+    "quickshell --version, pacman -Q quickshell qt6-base" "versions.txt" \
     versions_recorded
 
 if header_shots > "$OUT_DIR/headers.log" 2>&1; then
     look "Section headers" \
         "Every header is one height, folded or open" \
-        "dev/rig ipc fold on every section of the main page, the toasts cleared, dev/rig screenshot" "headers-folded.png, headers-open.png"
+        "dev/rig ipc fold on every section of the main page, then each open alone, the toasts cleared, dev/rig screenshot" "headers-folded.png, headers-open.png, headers-open-<section>.png"
 else
     row "Section headers" "Every header is one height, folded or open" \
-        "dev/rig ipc fold on every section of the main page, the toasts cleared, dev/rig screenshot" fail "headers.log"
+        "dev/rig ipc fold on every section of the main page, then each open alone, the toasts cleared, dev/rig screenshot" fail "headers.log"
     failed=1
 fi
 
