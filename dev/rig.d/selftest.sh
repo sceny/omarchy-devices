@@ -101,6 +101,8 @@ st_selftest_cold() {
   st_check "it succeeds" st_expr "[[ \$(<'$s/status') == 0 ]]"
   st_check "it unbinds the private firewall rules in the rig's namespace" \
     grep -qx 'ns umount /etc/ufw/user.rules' "$s/calls"
+  st_check "it unbinds the pkexec stub in the rig's namespace" \
+    grep -qx 'ns umount /usr/bin/pkexec' "$s/calls"
   st_check "the shell restarts on the warm PATH" grep -qx 'shell on \[\]' "$s/calls"
   st_check "the rig's state says warm" st_expr "[[ -z \$(rig_state_read '$s/rig.state' cold_path) ]]"
   st_check "a daemon starts when none is on the bus" grep -qx 'daemon start' "$s/calls"
