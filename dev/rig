@@ -13,7 +13,7 @@
 #                                        drive the rig's emulator and its KDE Connect link
 #   dev/rig record [--seconds N] [--fps F] [--tail S] [--out DIR] [-- command...]
 #                                        frames of the nested shell as PNGs (and DIR/fps), while the command runs
-#   dev/rig sync                         install the working tree as the plugin and enable it
+#   dev/rig sync [--tree DIR]            install the working tree (or DIR) as the plugin and enable it
 #   dev/rig upgrade [--tree DIR]         upgrade the installed plugin to the working tree, as
 #                                        `omarchy plugin update` does (its shell.json entry stays)
 #   dev/rig cold [begin|end|status|path|daemon|exec -- cmd]
@@ -271,7 +271,26 @@ rig_sync_plugin() {
   rig_ok "plugin installed and enabled"
 }
 
+# --tree DIR names another checkout than the one this dev/rig is in (an upgrade's
+# live tag, installed fresh before `upgrade` moves it to the working tree).
+rig_tree_option() { # <verb> <args...>
+  local verb=$1
+  shift
+  while (($#)); do
+    case $1 in
+    --tree)
+      RIG_PLUGIN_SRC_ABS=$(cd -- "${2:?--tree needs a directory}" && pwd) ||
+        rig_die "$verb: $2 is not a directory"
+      shift
+      ;;
+    *) rig_die "$verb: unknown option $1" ;;
+    esac
+    shift
+  done
+}
+
 cmd_sync() {
+  rig_tree_option sync "$@"
   rig_select || rig_die "no rig for this owner; run 'dev/rig up' first"
   rig_export_env
   rig_guard_sandbox
@@ -284,18 +303,7 @@ cmd_upgrade() {
   # commit and `omarchy plugin update` fast-forwards the installed clone, so
   # the plugin's shell.json entry stays (sync removes and adds, which empties
   # it). The shell reads a plugin's QML once, so it starts again after.
-  # `--tree DIR` upgrades to another checkout than the one this dev/rig is in.
-  while (($#)); do
-    case $1 in
-    --tree)
-      RIG_PLUGIN_SRC_ABS=$(cd -- "${2:?--tree needs a directory}" && pwd) ||
-        rig_die "upgrade: $2 is not a directory"
-      shift
-      ;;
-    *) rig_die "upgrade: unknown option $1" ;;
-    esac
-    shift
-  done
+  rig_tree_option upgrade "$@"
   rig_select || rig_die "no rig for this owner; run 'dev/rig up' first"
   rig_export_env
   rig_guard_sandbox

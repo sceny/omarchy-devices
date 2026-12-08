@@ -172,6 +172,49 @@ header_shots() {
     dev/rig screenshot "$OUT_DIR/headers-open.png" || return 1
 }
 
+# The upgrade a user gets (docs/internals/releasing.md, *Cold install and
+# upgrade*): the live tag ($SANDBOX_BASE, from `dev/sandbox run --base`)
+# installed fresh, a setting changed through it, then `omarchy plugin update`
+# to the candidate. Its shell.json entry and the firewall rules are read before
+# and after; the candidate must answer, run its own files and read the setting.
+upgrade_from_live_tag() {
+    local sj toggled kept again
+    sj=$(shell_json) || return 1
+    in_rig sha256sum /etc/ufw/user.rules > "$OUT_DIR/ufw-before.txt" || return 1
+    dev/rig sync --tree "$SANDBOX_BASE" || return 1
+    in_rig dev/loaded-code "$SANDBOX_BASE" ||
+        { echo "the shell does not run the live tag's files"; return 1; }
+    toggled=$(dev/rig ipc fold notifications) || return 1
+    echo "live tag: fold notifications -> $toggled"
+    kept=$(jq -c '.notifications // false' <<<"$toggled") || return 1
+    sleep 1
+    in_rig cat "$sj" > "$OUT_DIR/upgrade-shell-before.json" || return 1
+    jq -e '[.. | objects | select(has("collapsed"))] | length > 0' "$OUT_DIR/upgrade-shell-before.json" >/dev/null ||
+        { echo "the live tag wrote no settings to shell.json"; return 1; }
+
+    dev/rig upgrade || return 1
+    in_rig cat "$sj" > "$OUT_DIR/upgrade-shell-after.json" || return 1
+    in_rig sha256sum /etc/ufw/user.rules > "$OUT_DIR/ufw-after.txt" || return 1
+    cmp -s "$OUT_DIR/upgrade-shell-before.json" "$OUT_DIR/upgrade-shell-after.json" ||
+        { echo "the upgrade changed shell.json with no change made"; diff "$OUT_DIR/upgrade-shell-before.json" "$OUT_DIR/upgrade-shell-after.json"; return 1; }
+    echo "shell.json unchanged by the upgrade"
+    dev/rig ipc status >/dev/null || { echo "the panel does not answer after the upgrade"; return 1; }
+    loaded_code || { echo "the shell does not run the candidate's files after the upgrade"; return 1; }
+    # The candidate read the live tag's fold: folding again turns it the other way.
+    again=$(dev/rig ipc fold notifications) || return 1
+    echo "candidate: fold notifications -> $again"
+    [[ $(jq -c '.notifications // false' <<<"$again") != "$kept" ]] ||
+        { echo "the candidate did not read the live tag's fold"; return 1; }
+    dev/rig ipc fold notifications >/dev/null || return 1
+}
+
+firewall_kept() {
+    [[ -s $OUT_DIR/ufw-before.txt && -s $OUT_DIR/ufw-after.txt ]] ||
+        { echo "the upgrade did not run to the end"; return 1; }
+    cat "$OUT_DIR/ufw-before.txt" "$OUT_DIR/ufw-after.txt"
+    cmp -s "$OUT_DIR/ufw-before.txt" "$OUT_DIR/ufw-after.txt"
+}
+
 cold_first_run() {
     dev/rig cold begin || return 1
     dev/rig ipc status || return 1
@@ -223,6 +266,27 @@ else
     failed=1
 fi
 
+if [[ -n ${SANDBOX_BASE:-} ]]; then
+    measured "Upgrade from the live tag" \
+        "Old settings are kept, IPC answers and the code matches after the upgrade" \
+        "dev/rig sync --tree \$SANDBOX_BASE, dev/rig ipc fold, dev/rig upgrade, shell.json read back, dev/loaded-code" "upgrade.log" \
+        upgrade_from_live_tag
+    measured "Firewall rules across the upgrade" \
+        "The firewall rules are unchanged by an upgrade" \
+        "sha256sum /etc/ufw/user.rules before and after the upgrade" "firewall-upgrade.log" \
+        firewall_kept
+    # An upgrade that stopped half-way leaves the live tag installed: the rows
+    # after it run on the candidate.
+    loaded_code >/dev/null 2>&1 || dev/rig upgrade >> "$OUT_DIR/upgrade.log" 2>&1
+else
+    not_yet "Upgrade from the live tag" \
+        "Old settings are kept, IPC answers and the code matches after the upgrade" \
+        "the run had no live tag beside the candidate (dev/sandbox run --base)"
+    not_yet "Firewall rules across the upgrade" \
+        "The firewall rules are unchanged by an upgrade" \
+        "part of the upgrade, which did not run"
+fi
+
 measured "Panel answers on a cold computer" \
     "The panel runs with none of the plugin's packages installed" \
     "dev/rig cold begin, dev/rig ipc status, dev/loaded-code" "cold.log" \
@@ -232,12 +296,6 @@ look "First-run card" \
     "The first-run card installs what is missing in one password, then goes on" \
     "dev/rig cold begin, dev/rig ipc open, dev/rig screenshot" "cold-card.png"
 
-not_yet "Upgrade from the live tag" \
-    "Old settings are kept, IPC answers and the code matches after the upgrade" \
-    "needs the live tag's tree beside the candidate; dev/sandbox run takes one commit"
-not_yet "Firewall rules across the upgrade" \
-    "The firewall rules are unchanged by an upgrade" \
-    "part of the upgrade; not automated"
 not_yet "Two devices: profiles" \
     "A device's own changes go into its profile" \
     "needs a second device; the emulator is one phone"
