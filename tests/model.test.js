@@ -666,6 +666,8 @@ test("settings status: each problem once, where its cause is; a device's line an
   const problems = M.settingsProblems(checks, [], [{ id: "p1", title: "Pixel 8", setup, rows: setup.features }])
   assert.deepEqual(problems.map(p => [p.where, p.key]), [["computer", "firewall"], ["p1", "health:mount"]], "an optional package missing is not a problem")
   assert.deepEqual([problems[1].label, problems[1].gateway, problems[1].affects], ["Gallery", "Storage link", ["gallery"]], "the item, its gateway, what it affects")
+  assert.deepEqual([problems[1].detail, problems[1].cause], ["Its storage did not open", "gone"], "a plain line; KDE Connect's own text only for Fix with AI")
+  assert.deepEqual([setup.features.find(r => r.key === "gallery").detail, setup.features.find(r => r.key === "gallery").cause], ["Its storage did not open", "gone"])
   assert.equal(M.settingsProblems(checks, ["firewall"], []).length, 0, "an ignored check is not either")
   assert.equal(M.problemsLine(problems), "2 things need you")
   assert.equal(M.problemsLine([]), "", "all well: nothing is said")

@@ -1425,7 +1425,7 @@ def photos(device_id, count=PHOTO_COUNT):
         if not mount_up(point):
             if not remount(device_id, conn):
                 return {"ok": False, "dead": True,
-                        "error": "Its storage did not mount or stopped answering: try again, or restart KDE Connect"}
+                        "error": "Its storage did not mount or stopped answering"}
             roots = list(call(conn, path, iface, "getDirectories")[0].keys()) or [call(conn, path, iface, "mountPoint")[0]]
     except GLib.Error as error:
         return {"ok": False, "error": error.message}
