@@ -2,7 +2,7 @@
 """Run R3, the release regression, for one commit of a plugin, and write its record.
 
   dev/regression <sha> [--repo OWNER/NAME] [--out DIR] [--timeout SECONDS] [--harness develop|pr] [--base SHA]
-  dev/regression <sha> [--repo OWNER/NAME] --from-output DIR [--out DIR] [--owner-issues FILE]
+  dev/regression <sha> [--repo OWNER/NAME] --from-output DIR [--out DIR] [--owner-issues FILE] [--shipped FILE]
 
 The plugin is configured by dev/regression.json at the candidate commit: the
 checks script (run by the sandbox after `dev/rig up`), the sandbox steps,
@@ -30,10 +30,15 @@ GitHub's public API without a token when gh has no login.
 Exit status: 0 when every row passes; 1 when a row fails or the run left no
 evidence; 2 when no row fails but some are not yet checked.
 
+When the script recorded the run's package versions (script/versions.txt),
+they are set beside the versions Omarchy's repositories ship, read on the host
+from its pacman, and a difference fails that row.
+
 --from-output reads a finished run's output (the same layout) and writes the
 record without starting a sandbox. --owner-issues reads the owner-setup issues
 from a JSON file (as `gh issue list --json number,title,url` prints them)
-instead of GitHub.
+instead of GitHub. --shipped reads Omarchy's versions from a JSON file
+({package: version}) instead of pacman.
 """
 
 import argparse
@@ -56,6 +61,8 @@ MARKETPLACE_REPO = "https://github.com/omacom/omarchy-plugin-marketplace"
 DEFAULT_REPO = "sceny/omarchy-devices"
 CONFIG = "dev/regression.json"
 OWNER_LABEL = "needs-owner-setup"
+# What the run's shell is built on, set beside what Omarchy's repositories ship.
+SHIPPED_PACKAGES = ("quickshell", "qt6-base")
 PASS, FAIL, NOT_YET, LOOK = "pass", "fail", "not yet", "look"
 
 
@@ -273,6 +280,58 @@ def owner_issues(repo, path):
             for issue in listed if "pull_request" not in issue], None
 
 
+def tested_versions(output):
+    """The packages' versions the script recorded (`pacman -Q` lines), or None."""
+    path = output / "script" / "versions.txt"
+    if not path.is_file():
+        return None
+    found = {}
+    for line in path.read_text().splitlines():
+        parts = line.split()
+        if len(parts) == 2 and parts[0] in SHIPPED_PACKAGES:
+            found[parts[0]] = parts[1]
+    return found
+
+
+def shipped_versions(path):
+    """The versions Omarchy ships now, or (None, reason). Read on the host from
+    its pacman, whose repositories are Omarchy's own (its package repository
+    first, its Arch mirror after), each package from the repository pacman
+    would install it from."""
+    if path:
+        return json.loads(path.read_text()), None
+    try:
+        done = subprocess.run(["pacman", "-Sp", "--print-format", "%n %v", *SHIPPED_PACKAGES],
+                              capture_output=True, text=True)
+    except OSError as error:
+        return None, f"pacman: {error}"
+    if done.returncode != 0:
+        return None, f"pacman: {' '.join(done.stderr.split()) or f'exit {done.returncode}'}"
+    found = {}
+    for line in done.stdout.splitlines():
+        parts = line.split()
+        if len(parts) == 2 and parts[0] in SHIPPED_PACKAGES:
+            found[parts[0]] = parts[1]
+    return found, None
+
+
+def version_rows(tested, shipped, reason):
+    """One row: the run tested what Omarchy ships. A difference fails it, as the
+    run then says nothing about what users run."""
+    name = "Versions as Omarchy ships them"
+    rule = "The run's Quickshell and Qt are the versions Omarchy's repositories ship"
+    how = "pacman -Q in the rig, pacman -Sp on the host"
+    if shipped is None:
+        return [(name, rule, how, FAIL, f"Omarchy's versions not read: {reason}")]
+    missing = [p for p in SHIPPED_PACKAGES if p not in tested or p not in shipped]
+    if missing:
+        return [(name, rule, how, FAIL, f"no version for {', '.join(missing)}")]
+    differ = [p for p in SHIPPED_PACKAGES if tested[p] != shipped[p]]
+    evidence = "; ".join(f"{p} {tested[p]}" + (f" (Omarchy ships {shipped[p]})" if p in differ else "")
+                         for p in SHIPPED_PACKAGES)
+    return [(name, rule, how, FAIL if differ else PASS, evidence)]
+
+
 def marketplace_rows(repo, sha, out):
     name = "Marketplace check"
     rule = "The marketplace's validation and security baseline pass on the candidate"
@@ -319,7 +378,8 @@ def cell(text):
     return str(text).replace("|", "\\|").replace("\n", " ")
 
 
-def render(repo, sha, tree, when, summary, rows, owner, code, base_label="", source=None, script=""):
+def render(repo, sha, tree, when, summary, rows, owner, code, base_label="", source=None, script="",
+           versions=None):
     verdict_text = {0: "PASS", 1: "FAIL", 2: "NOT PASS (rows not yet checked)"}[code]
     counts = {status: sum(1 for row in rows if row[3] == status) for status in (PASS, FAIL, NOT_YET, LOOK)}
     lines = [
@@ -346,6 +406,19 @@ def render(repo, sha, tree, when, summary, rows, owner, code, base_label="", sou
         "|---|---|---|---|---|",
     ]
     lines += [f"| {' | '.join(cell(c) for c in row[:4])} | {cell(row[4])} |" for row in rows]
+    if versions:
+        tested, shipped = versions
+        lines += [
+            "",
+            "## Versions",
+            "",
+            "| Package | This run | Omarchy ships | |",
+            "|---|---|---|---|",
+        ]
+        for package in SHIPPED_PACKAGES:
+            ran, ships = tested.get(package, "unknown"), (shipped or {}).get(package, "unknown")
+            mark = "same" if ran == ships != "unknown" else "**differs**"
+            lines.append(f"| {package} | {cell(ran)} | {cell(ships)} | {mark} |")
     lines += [
         "",
         "## Needs the owner's setup",
@@ -372,6 +445,8 @@ def main(argv):
                         help="write the record from a finished run's output, without a sandbox")
     parser.add_argument("--owner-issues", type=Path, metavar="FILE",
                         help="the owner-setup issues as JSON, instead of listing them on GitHub")
+    parser.add_argument("--shipped", type=Path, metavar="FILE",
+                        help="the versions Omarchy ships as JSON ({package: version}), instead of pacman")
     args = parser.parse_args(argv)
 
     if not re.fullmatch(r"[0-9a-f]{40}", args.sha):
@@ -415,6 +490,12 @@ def main(argv):
     rows += base_rows(config, summary) + rig_rows(output) + script_rows(output) + [planted_row()]
     if config["marketplace"]:
         rows += marketplace_rows(args.repo, args.sha, out)
+    versions = None
+    tested = tested_versions(output)
+    if tested is not None:
+        shipped, reason = shipped_versions(args.shipped)
+        rows += version_rows(tested, shipped, reason)
+        versions = (tested, shipped)
 
     issues, reason = owner_issues(args.repo, args.owner_issues)
     if issues is None:
@@ -427,7 +508,7 @@ def main(argv):
     when = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
     record = out / "regression-record.md"
     record.write_text(render(args.repo, args.sha, tree, when, summary, rows, owner, code, base_label,
-                             source, config["script"]))
+                             source, config["script"], versions))
     print(f"regression: record written to {record}", file=sys.stderr)
     return code
 

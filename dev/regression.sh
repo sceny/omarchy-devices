@@ -60,8 +60,56 @@ loaded_code() {
     in_rig dev/loaded-code .
 }
 
+# The viewed device, as "<many> <id>": with two or more devices (tabs shown) a
+# section's fold goes into that device's profile, with one into the flat keys
+# (Panel.qml toggleCollapsed, persistProfile).
+viewed_device() {
+    local tabs
+    if ! candidate_has_ipc tabs; then
+        echo "false -"
+        return 0
+    fi
+    tabs=$(dev/rig ipc tabs) || return 1
+    jq -r '"\(.shown == true) \(.viewed // "-")"' <<<"$tabs"
+}
+
+# folded_in <shell.json copy> <section> <many> <id>: "true" when the viewed
+# device's own entry holds the section folded, else "false". The entry is the
+# widget's in the bar's layout, else in plugins (the shell's updateEntryInline);
+# a profile with no folds of its own shows the flat keys, as the panel reads it.
+folded_in() {
+    jq -r --arg key "$2" --argjson many "$3" --arg id "$4" '
+        (([.bar.layout[]?[]? | objects | select(.id == "sceny.devices")]
+          + [.plugins[]? | objects | select(.id == "sceny.devices")])[0] // {}) as $e
+        | (if $many then ($e.devices[$id].collapsed // $e.collapsed) else $e.collapsed end) // {}
+        | .[$key] == true' "$1"
+}
+
+# viewed_folded <section> [file]: the viewed device's fold, read from shell.json
+# now; the copy read is kept in file when one is named.
+viewed_folded() {
+    local sj copy="${2:-$OUT_DIR/shell-read.json}" many id
+    sj=$(shell_json) || return 1
+    read -r many id < <(viewed_device) || return 1
+    in_rig cat "$sj" > "$copy" || return 1
+    folded_in "$copy" "$1" "$many" "$id"
+}
+
+# fold_to <section> <true|false>: the section folded or open in the viewed
+# device's own entry, read back from shell.json.
+fold_to() {
+    local key="$1" want="$2" tries
+    [[ $(viewed_folded "$key") == "$want" ]] && return 0
+    dev/rig ipc fold "$key" >/dev/null || return 1
+    for tries in 1 2 3 4 5 6; do
+        sleep 0.5
+        [[ $(viewed_folded "$key") == "$want" ]] && return 0
+    done
+    return 1
+}
+
 settings_persist() {
-    local sj before after toggled again
+    local sj before after was want many id
     sj=$(shell_json) || return 1
     before="$OUT_DIR/shell-before.json"
     in_rig cat "$sj" > "$before" 2>/dev/null || printf '{}' > "$before"
@@ -72,21 +120,18 @@ settings_persist() {
     [[ $(sha256sum < "$before") == "$(sha256sum < "$after")" ]] ||
         { echo "shell.json changed across a restart with no change made"; return 1; }
 
-    toggled=$(dev/rig ipc fold notifications) || return 1
-    echo "fold notifications -> $toggled"
-    sleep 1
-    in_rig cat "$sj" > "$OUT_DIR/shell-folded.json" || return 1
-    jq -e --argjson v "$(jq -c '.notifications // false' <<<"$toggled")" \
-        '[.. | objects | select(has("collapsed")) | .collapsed.notifications // false] | any(. == $v)' \
-        "$OUT_DIR/shell-folded.json" >/dev/null ||
-        { echo "the fold was not written to shell.json"; return 1; }
+    read -r many id < <(viewed_device) || return 1
+    echo "viewed device: $id (two or more devices: $many)"
+    was=$(viewed_folded notifications) || return 1
+    want=$([[ $was == true ]] && echo false || echo true)
+    fold_to notifications "$want" ||
+        { echo "the fold was not written to the viewed device's own entry"; return 1; }
+    echo "fold notifications: $was -> $want in the viewed device's entry"
+    viewed_folded notifications "$OUT_DIR/shell-folded.json" >/dev/null || return 1
 
     dev/rig restart-shell || return 1
-    in_rig cat "$sj" > "$OUT_DIR/shell-after-second-restart.json" || return 1
-    jq -e --argjson v "$(jq -c '.notifications // false' <<<"$toggled")" \
-        '[.. | objects | select(has("collapsed")) | .collapsed.notifications // false] | any(. == $v)' \
-        "$OUT_DIR/shell-after-second-restart.json" >/dev/null ||
-        { echo "the fold did not survive the restart"; return 1; }
+    [[ $(viewed_folded notifications "$OUT_DIR/shell-after-second-restart.json") == "$want" ]] ||
+        { echo "the fold did not survive the restart in the viewed device's entry"; return 1; }
 }
 
 clip_check() {
@@ -96,12 +141,14 @@ clip_check() {
     dev/clip-check --rig "$id"
 }
 
+# The packages' versions as pacman names them, which dev/regression sets beside
+# the ones Omarchy's repositories ship.
 versions_recorded() {
     {
         in_rig quickshell --version || true
-        in_rig pacman -Q qt6-base || true
+        in_rig pacman -Q quickshell qt6-base || true
     } > "$OUT_DIR/versions.txt" 2>&1
-    grep -Eiq 'quickshell.*[0-9]+\.[0-9]+' "$OUT_DIR/versions.txt" &&
+    grep -Eq '^quickshell [0-9]' "$OUT_DIR/versions.txt" &&
         grep -Eq '^qt6-base [0-9]' "$OUT_DIR/versions.txt"
 }
 
@@ -145,17 +192,30 @@ notifications_on_main() {
     jq -e '.notifications > 0 and (.sections | index("notifications") != null)' <<<"$st" >/dev/null
 }
 
-fold_notifications() {
-    local want="$1" state tries
-    for tries in 1 2; do
-        state=$(dev/rig ipc fold notifications) || return 1
-        [[ $(jq -r '.notifications // false' <<<"$state") == "$want" ]] && return 0
+# Omarchy's own IPC in the rig, through its omarchy-shell.
+omarchy_shell() {
+    local path
+    path=$(in_rig printenv OMARCHY_PATH) || return 1
+    in_rig "$path/bin/omarchy-shell" "$@"
+}
+
+# No toast over the panel in a shot: the desktop's notification cards (KDE
+# Connect posts the phone's notification there too) are dismissed through
+# Omarchy's own IPC, and the panel's toast has gone.
+clear_toasts() {
+    local tries
+    for tries in $(seq 1 20); do
+        omarchy_shell notifications dismissAll >/dev/null || return 1
+        sleep 0.5
+        [[ $(omarchy_shell notifications count) == 0 &&
+            $(dev/rig ipc status | jq -r '.actionStatus') == "" ]] && return 0
     done
+    echo "a toast is still on screen: $(omarchy_shell notifications count) desktop cards, panel: $(dev/rig ipc status | jq -r '.actionStatus')"
     return 1
 }
 
 header_shots() {
-    local tries
+    local tries sections key
     dev/rig ipc open >/dev/null || return 1
     main_page || { echo "the panel did not return to its main page"; return 1; }
     dev/rig phone notify "Rig check" "Section header check" || return 1
@@ -164,10 +224,20 @@ header_shots() {
         sleep 0.5
     done
     notifications_on_main || { echo "Notifications is not on the main page"; return 1; }
-    fold_notifications true || { echo "Notifications did not fold"; return 1; }
+    mapfile -t sections < <(dev/rig ipc status | jq -r '.sections[]')
+    echo "sections on the main page: ${sections[*]}"
+    [[ ${#sections[@]} -ge 2 ]] || { echo "fewer than two sections to fold"; return 1; }
+    for key in "${sections[@]}"; do
+        fold_to "$key" true || { echo "$key did not fold"; return 1; }
+    done
+    clear_toasts || return 1
+    notifications_on_main || { echo "clearing the toasts took the notification off the main page"; return 1; }
     sleep 1
     dev/rig screenshot "$OUT_DIR/headers-folded.png" || return 1
-    fold_notifications false || { echo "Notifications did not open"; return 1; }
+    for key in "${sections[@]}"; do
+        fold_to "$key" false || { echo "$key did not open"; return 1; }
+    done
+    clear_toasts || return 1
     sleep 1
     dev/rig screenshot "$OUT_DIR/headers-open.png" || return 1
 }
@@ -257,6 +327,41 @@ cold_first_run() {
     dev/rig screenshot "$OUT_DIR/cold-card.png" || return 1
 }
 
+# settings_scope: the scope the panel's settings show (`ready` is the first
+# run's card, `addDevice` the page after it).
+settings_scope() {
+    dev/rig ipc settingsRowsInfo | jq -r '.scope'
+}
+
+# The first run's Continue as the user gives it: the card's row pressed, the
+# password card that follows answered with Enter. The cold computer's password
+# stub logs each prompt; the panel then goes on to Add a device by itself.
+cold_continue() {
+    local tries cold
+    [[ $(settings_scope) == ready ]] || { echo "the panel is not on the first-run card"; return 1; }
+    dev/rig ipc pressSetting 0 || return 1
+    for tries in $(seq 1 60); do
+        [[ $(dev/rig ipc rootAsk) != null ]] && break
+        sleep 0.5
+    done
+    dev/rig ipc rootAsk
+    [[ $(dev/rig ipc rootAsk) != null ]] || { echo "Continue showed no password card"; return 1; }
+    dev/rig screenshot "$OUT_DIR/cold-password-card.png" || return 1
+    in_rig wtype -k Return || return 1
+    for tries in $(seq 1 180); do
+        [[ $(settings_scope) == addDevice ]] && break
+        sleep 0.5
+    done
+    dev/rig screenshot "$OUT_DIR/cold-after-continue.png" || return 1
+    cold=$(dev/rig cold status) || return 1
+    echo "$cold"
+    [[ $(settings_scope) == addDevice ]] || { echo "the panel did not go on to Add a device"; return 1; }
+    [[ $(grep -c '^cold: PASSWORD #' <<<"$cold") == 1 ]] || { echo "not one password"; return 1; }
+    [[ $(head -n 1 <<<"$cold" | jq -r '.installed | length') -gt 0 ]] || { echo "nothing was installed"; return 1; }
+    ! grep -Eq '^cold: (ASKED-AGAIN|REFUSED)' <<<"$cold" || { echo "a package was asked for twice, or a step refused"; return 1; }
+    dev/rig ipc status | jq -e '.daemon == true' >/dev/null || { echo "KDE Connect is not running after Continue"; return 1; }
+}
+
 measured "Panel answers over IPC" \
     "The panel answers over IPC after the rig comes up" \
     "dev/rig ipc status" "ipc-status.log" \
@@ -292,10 +397,10 @@ measured "Versions recorded" \
 if header_shots > "$OUT_DIR/headers.log" 2>&1; then
     look "Section headers" \
         "Every header is one height, folded or open" \
-        "dev/rig ipc fold notifications, dev/rig screenshot" "headers-folded.png, headers-open.png"
+        "dev/rig ipc fold on every section of the main page, the toasts cleared, dev/rig screenshot" "headers-folded.png, headers-open.png"
 else
     row "Section headers" "Every header is one height, folded or open" \
-        "dev/rig ipc fold notifications, dev/rig screenshot" fail "headers.log"
+        "dev/rig ipc fold on every section of the main page, the toasts cleared, dev/rig screenshot" fail "headers.log"
     failed=1
 fi
 
@@ -330,8 +435,13 @@ measured "Panel answers on a cold computer" \
     cold_first_run
 
 look "First-run card" \
-    "The first-run card installs what is missing in one password, then goes on" \
+    "On a cold computer the panel opens on the first-run card, with one Continue" \
     "dev/rig cold begin, dev/rig ipc open, dev/rig screenshot" "cold-card.png"
+
+measured "First run: Continue" \
+    "The first-run card installs what is missing in one password, starts KDE Connect, then goes on to Add a device" \
+    "dev/rig ipc pressSetting 0, Enter on the password card, dev/rig cold status, dev/rig ipc settingsRowsInfo" "cold-continue.log" \
+    cold_continue
 
 not_yet "Two devices: profiles" \
     "A device's own changes go into its profile" \

@@ -398,6 +398,106 @@ class RegressionTest(unittest.TestCase):
         self.assertEqual(done.returncode, 1)
         self.assertIn("40 lowercase hex", done.stderr)
 
+    def write_versions(self, quickshell="0.3.2-15", qt="6.12.1-1"):
+        self.write_features([("Panel answers over IPC", "answers", "dev/rig ipc status", "pass", "ipc-status.log")])
+        (self.output / "script" / "versions.txt").write_text(
+            f"Quickshell 0.3.2, revision 2b4501a\nquickshell {quickshell}\nqt6-base {qt}\n")
+        shipped = self.tmp / "shipped.json"
+        shipped.write_text(json.dumps({"quickshell": "0.3.2-15", "qt6-base": "6.12.1-1"}))
+        return shipped
+
+    def test_the_versions_omarchy_ships_pass_and_sit_beside_the_run(self):
+        done = self.run_regression("--shipped", str(self.write_versions()))
+        self.assertEqual(done.returncode, 0, done.stderr)
+        record = self.record()
+        self.assertIn("| Versions as Omarchy ships them |", record)
+        self.assertIn("| qt6-base | 6.12.1-1 | 6.12.1-1 | same |", record)
+        self.assertIn("| quickshell | 0.3.2-15 | 0.3.2-15 | same |", record)
+
+    def test_a_version_omarchy_does_not_ship_fails_and_is_marked(self):
+        done = self.run_regression("--shipped", str(self.write_versions(qt="6.11.0-1")))
+        self.assertEqual(done.returncode, 1, done.stderr)
+        record = self.record()
+        self.assertIn("| qt6-base | 6.11.0-1 | 6.12.1-1 | **differs** |", record)
+        self.assertIn("qt6-base 6.11.0-1 (Omarchy ships 6.12.1-1)", record)
+
+    def test_a_run_without_a_package_version_fails_the_versions_row(self):
+        shipped = self.write_versions()
+        (self.output / "script" / "versions.txt").write_text("qt6-base 6.12.1-1\n")
+        done = self.run_regression("--shipped", str(shipped))
+        self.assertEqual(done.returncode, 1, done.stderr)
+        self.assertIn("no version for quickshell", self.record())
+
+    def test_a_run_that_recorded_no_versions_has_no_versions_row(self):
+        self.run_regression()
+        self.assertNotIn("Versions as Omarchy ships them", self.record())
+
+
+class RegressionScript(unittest.TestCase):
+    """What dev/regression.sh measures, read from its text (it runs only in the sandbox)."""
+
+    text = (ROOT / "dev" / "regression.sh").read_text()
+
+    def body(self, name):
+        return self.text.split(f"\n{name}() {{\n")[1].split("\n}\n")[0]
+
+    def test_section_headers_fold_every_section_with_no_toast(self):
+        body = self.body("header_shots")
+        self.assertIn(".sections[]", body)
+        self.assertIn('fold_to "$key" true', body)
+        self.assertIn('fold_to "$key" false', body)
+        self.assertNotIn("fold_notifications", self.text)
+        for shot in ("headers-folded.png", "headers-open.png"):
+            with self.subTest(shot=shot):
+                before = body.split(shot)[0].rsplit("dev/rig screenshot", 1)[0]
+                self.assertIn("clear_toasts", before.rsplit("fold_to", 1)[1])
+        self.assertIn("notifications dismissAll", self.body("clear_toasts"))
+
+    def test_the_fold_is_read_from_the_viewed_devices_own_entry(self):
+        persist = self.body("settings_persist")
+        self.assertNotIn("any(", persist)
+        self.assertIn("viewed_folded notifications", persist)
+        self.assertIn("dev/rig ipc tabs", self.body("viewed_device"))
+        self.assertIn("$e.devices[$id].collapsed", self.body("folded_in"))
+
+    def folded(self, shell, many, device):
+        path = Path(tempfile.mkdtemp()) / "shell.json"
+        path.write_text(json.dumps(shell))
+        done = subprocess.run(
+            ["bash", "-c", f"folded_in() {{\n{self.body('folded_in')}\n}}\nfolded_in \"$@\"", "folded_in",
+             str(path), "notifications", many, device],
+            capture_output=True, text=True)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return done.stdout.strip()
+
+    def test_the_folded_entry_is_the_viewed_devices(self):
+        """folded_in on shell.json shapes: two devices, one, and a profile with no folds of its own."""
+        if shutil.which("jq") is None:
+            self.skipTest("jq is not installed")
+        entry = {"id": "sceny.devices", "collapsed": {},
+                 "devices": {"a": {"collapsed": {"notifications": True}}, "b": {"collapsed": {}}, "c": {}}}
+        shell = {"bar": {"layout": {"right": [{"id": "clock"}, entry]}}, "plugins": [{"id": "sceny.devices"}]}
+        for many, device, want in (("true", "a", "true"), ("true", "b", "false"),
+                                   ("true", "c", "false"), ("false", "-", "false")):
+            with self.subTest(flat="open", many=many, device=device):
+                self.assertEqual(self.folded(shell, many, device), want)
+        entry["collapsed"] = {"notifications": True}
+        for many, device, want in (("false", "-", "true"), ("true", "b", "false"), ("true", "c", "true")):
+            with self.subTest(flat="folded", many=many, device=device):
+                self.assertEqual(self.folded(shell, many, device), want)
+
+    def test_the_first_runs_continue_is_measured(self):
+        self.assertIn('measured "First run: Continue"', self.text)
+        body = self.body("cold_continue")
+        for step in ("pressSetting 0", "wtype -k Return", "PASSWORD #", "addDevice", "ASKED-AGAIN"):
+            with self.subTest(step=step):
+                self.assertIn(step, body)
+        look = self.text.split('look "First-run card"')[1].split("\n\n")[0]
+        self.assertNotIn("password", look)
+
+    def test_the_versions_are_recorded_as_pacman_names_them(self):
+        self.assertIn("pacman -Q quickshell qt6-base", self.body("versions_recorded"))
+
 
 if __name__ == "__main__":
     unittest.main()

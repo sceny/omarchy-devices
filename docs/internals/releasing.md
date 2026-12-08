@@ -584,6 +584,12 @@ Every record has a *Planted failure* row: the command reads its own fixture of
 known-bad rows (`dev/fixtures/regression/planted-features.tsv`) and each must be
 reported as fail. A harness that lets one of them pass fails the record.
 
+The record sets the run's Quickshell and Qt (`pacman -Q` in the rig) beside the
+versions Omarchy ships now (`pacman -Sp` on the host, whose repositories are
+Omarchy's), in its *Versions* table; a difference fails the *Versions as
+Omarchy ships them* row, since the run then says nothing of what users run.
+Open issues labelled `needs-owner-setup` fill the *needs a real device* list.
+
 The script runs with a rig up and writes its evidence (screenshots, recordings,
 logs) under `$SANDBOX_OUT`, which the run brings out as data. While writing or
 debugging the script, a `dev/sandbox dev` session on a checkout of that SHA does
