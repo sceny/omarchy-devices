@@ -2588,6 +2588,12 @@ def package_installed(name, run=None):
 READY_FIXES = ("install", "sshfs", "screen")
 
 
+def dependencies_line(packages):
+    """The card's line when pacman brings more than the packages asked for:
+    one package "needs", several "need"."""
+    return "Those include what %s %s to run" % (", ".join(packages), "needs" if len(packages) == 1 else "need")
+
+
 def root_plan(what, run=None, rules=None, ifaces=None, fw=None):
     """{what, why, actions, commands, hash} for a fix that needs root, or
     None for one that does not. `commands` is exactly what runs."""
@@ -2610,7 +2616,7 @@ def root_plan(what, run=None, rules=None, ifaces=None, fw=None):
         else:
             actions = ["Install with pacman (Omarchy's omarchy-pkg-add): " + ", ".join(will if will else packages)]
             if will and len(will) > len(packages):
-                actions.append("Those include what " + ", ".join(packages) + " need to run")
+                actions.append(dependencies_line(packages))
         commands = [] if will == [] else [pkg_add(packages)]
         # Bluetooth installed but not running: started, and at every boot,
         # in the same prompt as its packages.
@@ -2658,7 +2664,7 @@ def root_plan(what, run=None, rules=None, ifaces=None, fw=None):
         if packages and will != []:
             actions.append("Install with pacman (Omarchy's omarchy-pkg-add): " + ", ".join(will if will else packages))
             if will and len(will) > len(packages):
-                actions.append("Those include what " + ", ".join(packages) + " need to run")
+                actions.append(dependencies_line(packages))
             parts.append(" ".join(shlex.quote(a) for a in pkg_add(packages)[1:]))
         actions += ["Add the firewall rule: " + r.replace("/usr/bin/", "") for r in wanted_rules]
         parts += wanted_rules
