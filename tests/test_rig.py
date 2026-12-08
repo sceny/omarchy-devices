@@ -445,6 +445,83 @@ class ColdEnd(Bash, unittest.TestCase):
             self.assertIn("begin | end | status", f.read())
 
 
+class RestartWaitsForThePluginsTarget(Bash, unittest.TestCase):
+    """`restart-shell` returns once the plugin's IPC target is registered, not at the shell's ping (SCE-3270)."""
+
+    def restart(self, ready_after_ms, installed=True, enabled=True, timeout=None):
+        bin_dir = os.path.join(self.tmp, "bin")
+        started = os.path.join(self.tmp, "started")
+        calls = os.path.join(self.tmp, "calls")
+        # The shell answers from its start; the plugin's target appears only
+        # `ready_after_ms` later (never when negative), as a plugin that loads slowly.
+        self.tool(bin_dir, "qs", textwrap.dedent(f"""\
+            #!/bin/bash
+            printf '%s\\n' "$*" >>{calls}
+            ready=0
+            if [[ -f {started} ]] && (({ready_after_ms} >= 0)); then
+              (( $(date +%s%3N) - $(cat {started}) >= {ready_after_ms} )) && ready=1
+            fi
+            case " $* " in
+            *" show "*)
+              echo "target omarchy"
+              ((ready)) && {{ echo "target sceny.devices"; echo "  function status(): string"; }}
+              exit 0 ;;
+            *" call sceny.devices "*)
+              ((ready)) && {{ echo '{{}}'; exit 0; }}
+              echo "Target not found" >&2; exit 1 ;;
+            esac
+            exit 1
+            """))
+        self.tool(bin_dir, "omarchy", textwrap.dedent(f"""\
+            #!/bin/bash
+            echo '[{{"id": "sceny.devices", "enabled": {"true" if enabled else "false"}}}]'
+            """))
+        with open(os.path.join(DEV, "rig")) as f:
+            text = f.read()
+        body = text[text.index("cmd_restart_shell() {"):]
+        body = body[:body.index("\n}\n") + 3]
+        out = self.bash(self.session() + textwrap.dedent(f"""\
+            rig_select() {{ :; }}
+            rig_export_env() {{ :; }}
+            rig_guard_sandbox() {{ :; }}
+            rig_guard_nested_display() {{ :; }}
+            rig_guard_nested_shell() {{ :; }}
+            rig_kill_tree() {{ :; }}
+            rig_wait_gone() {{ :; }}
+            rig_state_set() {{ :; }}
+            rig_start_shell() {{ date +%s%3N >{started}; }}
+            RIG_SHELL_PID=1
+            {f'mkdir -p "$RIG_PLUGINS_DIR/$RIG_PLUGIN_ID"' if installed else ':'}
+            : >{calls}
+            """) + body + textwrap.dedent("""\
+            cmd_restart_shell
+            rig_ipc status
+            """), env=dict({"PATH": bin_dir + ":" + self.env["PATH"]},
+                           **({"RIG_PLUGIN_IPC_TIMEOUT": str(timeout)} if timeout else {})))
+        with open(calls) as f:
+            return out, f.read().splitlines()
+
+    def test_a_plugin_that_loads_slowly_answers_once_the_restart_returns(self):
+        out, _ = self.restart(2000)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertNotIn("Target not found", out.stderr)
+        self.assertIn("IPC target sceny.devices is registered", out.stderr)
+
+    def test_a_target_never_registered_fails_loudly_within_the_bound(self):
+        out, _ = self.restart(-1, timeout=2)
+        self.assertNotEqual(out.returncode, 0)
+        self.assertIn("has not registered the IPC target sceny.devices after 2s", out.stderr)
+
+    def test_no_plugin_installed_has_no_target_to_wait_for(self):
+        out, calls = self.restart(-1, installed=False, timeout=2)
+        self.assertFalse(any("show" in c for c in calls), calls)
+        self.assertIn("Target not found", out.stderr)
+
+    def test_a_disabled_plugin_has_no_target_to_wait_for(self):
+        out, calls = self.restart(-1, enabled=False, timeout=2)
+        self.assertFalse(any("show" in c for c in calls), calls)
+
+
 class Upgrade(Bash, unittest.TestCase):
     """`dev/rig upgrade`: the checkout is the package repo's next commit, so the installed clone fast-forwards."""
 

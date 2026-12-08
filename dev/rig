@@ -674,6 +674,7 @@ cmd_restart_shell() {
   RIG_SHELL_PID=""
 
   rig_start_shell
+  rig_plugin_ipc_wait
 }
 
 # ------------------------------------------------------------------- adopt ----
