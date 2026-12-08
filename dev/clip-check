@@ -54,6 +54,11 @@ if r: print(r["x"], r["y"], r["w"], r["h"])' "$1"
 # is a miss, never a pass.
 locate() {
   local r
+  if [ "$MOUSE" = 0 ]; then
+    printf '  NOT MEASURED %s: the panel has no IPC clipTargets to point the mouse with\n' "$2"
+    UNMEASURED=$((UNMEASURED + 1))
+    return 1
+  fi
   r=$(target "$1")
   if [ -z "$r" ]; then fail "$2: MISSED (the panel shows no $1)"; return 1; fi
   read -r TX TY TW TH <<<"$r"
@@ -124,6 +129,19 @@ TID=$("${R[@]}" ipc firstThreads 1 | python3 -c 'import json,sys; print(json.loa
 "${R[@]}" ipc openThread "$TID" >/dev/null
 sleep 1.5
 alive "baseline"
+# A panel from before clipTargets (#636; a candidate from main): the mouse has
+# nowhere sure to point, so its gestures are not measured, never passed. What
+# the running shell lists decides it, never a call: a panel that declares
+# clipTargets and does not answer it misses every gesture, and each fails.
+MOUSE=1 UNMEASURED=0
+SHOWN=$(ex sh -c 'qs ipc -n -p "${OMARCHY_PATH:-/usr/share/omarchy}/shell" show' 2>/dev/null)
+if ! grep -qx 'target sceny.devices' <<<"$SHOWN"; then
+  fail "the running shell does not list the panel's IPC functions"
+elif ! awk '$1 == "target" { t = ($2 == "sceny.devices") }
+            t && $1 == "function" && $2 ~ /^clipTargets\(/ { f = 1 }
+            END { exit !f }' <<<"$SHOWN"; then
+  MOUSE=0
+fi
 
 echo "== a message bubble"
 mark
@@ -228,12 +246,16 @@ echo "== reading: an owner that never writes"
 ex dev/clip-peer stall --primary --seconds 10 2>>"$LOG" &
 sleep 1.5
 echo "--- middle click" >>"$LOG"
-locate field "middle click" && ex dev/pointer click $((TX + TW / 2)) $((TY + TH / 2)) --middle
-alive "middle click while the primary's owner never writes"
-wait
-read -r bad ok < <(shell_reads_after "--- middle click")
-if [ "$bad" -eq 0 ]; then pass "middle click: the shell read nothing itself"
-else fail "middle click: the shell's own process read the primary selection ($bad times)"; fi
+if locate field "middle click"; then
+  ex dev/pointer click $((TX + TW / 2)) $((TY + TH / 2)) --middle
+  alive "middle click while the primary's owner never writes"
+  wait
+  read -r bad ok < <(shell_reads_after "--- middle click")
+  if [ "$bad" -eq 0 ]; then pass "middle click: the shell read nothing itself"
+  else fail "middle click: the shell's own process read the primary selection ($bad times)"; fi
+else
+  wait
+fi
 
 : >"$LOG"
 ex dev/clip-peer stall --seconds 14 2>>"$LOG" &
@@ -252,4 +274,5 @@ else fail "Ctrl+V: the shell's own process read the clipboard $bad times (wl-pas
 
 echo
 if [ "$FAILS" -eq 0 ]; then echo "clip-check: PASS"; else echo "clip-check: $FAILS FAIL"; fi
+[ "$UNMEASURED" -eq 0 ] || echo "clip-check: $UNMEASURED mouse gestures not measured (no clipTargets)"
 exit "$FAILS"

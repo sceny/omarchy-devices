@@ -310,8 +310,9 @@ def render(repo, sha, tree, when, summary, rows, owner, code, base_label="", sou
     if source is None:
         lines.append(f"- Configuration: `{CONFIG}` and `{script}` from the candidate")
     else:
-        lines.append(f"- Configuration: `{CONFIG}` and `{script}` from the harness, "
-                     f"[{source[:7]}](https://github.com/{DEFAULT_REPO}/commit/{source}): "
+        at = ("its commit unknown" if source == "unknown"
+              else f"[{source[:7]}](https://github.com/{DEFAULT_REPO}/commit/{source})")
+        lines.append(f"- Configuration: `{CONFIG}` and `{script}` from the harness, {at}: "
                      "the candidate has no `dev/`")
     base = (summary or {}).get("base")
     if base:

@@ -783,13 +783,18 @@ rig_ns_tcp_open() {
   "${RIG_IN_NS[@]}" timeout 3 bash -c 'exec 3<>"/dev/tcp/$1/$2"' _ "$1" "$2" 2>/dev/null
 }
 
+rig_plugin_adb() {
+  # adb against the plugin's own adb server (a socket in the runtime folder).
+  "${RIG_IN_NS[@]}" env "ADB_SERVER_SOCKET=localfilesystem:$RIG_RUNTIME_DIR/sceny.devices/adb.sock" adb "$@"
+}
+
 rig_adb_qr_pair() {
   # rig_adb_qr_pair [scanned password] — runs the panel's QR pairing once and
   # prints what happened. 0 when the bridge paired, connected, and its adb
   # server holds the phone at the address it connected to. A password given is
   # what the phone takes instead of the QR's own: the pairing must then fail.
   local dir="$RIG_SESSION/adb-qr-pair" given=${1:-} id pid payload name password
-  local before pair_port connect_port status=0 i
+  local before pair_port connect_port status=0 i wifi="$RIG_NS_ADDR:$((RIG_EMU_PORT + 1))"
   id=$(rig_phone_id) || { echo "no phone device id"; return 1; }
   rm -rf "$dir"
   mkdir -p "$dir/bin"
@@ -807,7 +812,15 @@ cat "$dir/mdns\$type" 2>/dev/null || true
 EOF
   chmod +x "$dir/bin/qrencode" "$dir/bin/avahi-browse"
 
-  rig_phone_wireless_debugging_on || { echo "Wireless debugging did not turn on on the phone"; return 1; }
+  # As a person meets it: the plugin's adb server does not hold the phone yet.
+  # It holds it at the rig's Wi-Fi adb relay (rig_adb_wifi_start), and adb lists
+  # one transport per device, so the TLS connect after pairing would not show.
+  rig_plugin_adb disconnect "$wifi" >/dev/null 2>&1
+  rig_phone_wireless_debugging_on || {
+    echo "Wireless debugging did not turn on on the phone"
+    rig_plugin_adb connect "$wifi" >/dev/null 2>&1
+    return 1
+  }
   before=$(rig_phone_listening_ports)
   "${RIG_IN_NS[@]}" env "PATH=$dir/bin:$PATH" "$RIG_PLUGIN_SRC_ABS/bin/kdeconnect-bridge" \
     screen-pair "$id" >"$dir/events" 2>"$dir/stderr" &
@@ -888,7 +901,7 @@ EOF
       jq -e 'select(.ev == "paired")' "$dir/events" >/dev/null || status=1
       jq -e 'select(.ev == "connected")' "$dir/events" >/dev/null || status=1
       local held
-      held=$("${RIG_IN_NS[@]}" env "ADB_SERVER_SOCKET=localfilesystem:$RIG_RUNTIME_DIR/sceny.devices/adb.sock" adb devices)
+      held=$(rig_plugin_adb devices)
       printf '%s\n' "$held"
       grep -q "^$RIG_NS_ADDR:$connect_port[[:space:]]device" <<<"$held" || {
         echo "the plugin's adb server does not hold the phone at $RIG_NS_ADDR:$connect_port"
@@ -903,11 +916,11 @@ EOF
     rig_adb -s "emulator-$RIG_EMU_PORT" forward --remove "tcp:$pair_port" >/dev/null 2>&1
   fi
   if ((${connect_port:-0})); then
-    "${RIG_IN_NS[@]}" env "ADB_SERVER_SOCKET=localfilesystem:$RIG_RUNTIME_DIR/sceny.devices/adb.sock" \
-      adb disconnect "$RIG_NS_ADDR:$connect_port" >/dev/null 2>&1
+    rig_plugin_adb disconnect "$RIG_NS_ADDR:$connect_port" >/dev/null 2>&1
     rig_adb -s "emulator-$RIG_EMU_PORT" forward --remove "tcp:$connect_port" >/dev/null 2>&1
   fi
   rig_adb_shell settings put global adb_wifi_enabled 0 >/dev/null 2>&1
+  rig_plugin_adb connect "$wifi" >/dev/null 2>&1
   rm -rf "$dir"
   return "$status"
 }

@@ -187,10 +187,14 @@ class RegressionTest(unittest.TestCase):
         sha = self.drop_dev()
         done = self.run_regression(sha=sha)
         self.assertEqual(done.returncode, 2, done.stderr)
-        harness = git(ROOT, "rev-parse", "HEAD")
+        # The harness is this tree: a checkout names its commit, a tree without
+        # .git (the sandbox's copy) cannot.
+        head = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "HEAD"], capture_output=True, text=True)
+        harness = head.stdout.strip()
+        at = (f"[{harness[:7]}](https://github.com/sceny/omarchy-devices/commit/{harness})"
+              if head.returncode == 0 else "its commit unknown")
         self.assertIn(f"- Configuration: `dev/regression.json` and `dev/regression.sh` from the harness, "
-                      f"[{harness[:7]}](https://github.com/sceny/omarchy-devices/commit/{harness}): "
-                      "the candidate has no `dev/`", self.record())
+                      f"{at}: the candidate has no `dev/`", self.record())
         owner_only = json.loads((ROOT / "dev" / "regression.json").read_text())["owner_only"]
         self.assertIn(f"| {owner_only[0]['what']} |", self.record())
 

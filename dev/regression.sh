@@ -105,8 +105,25 @@ versions_recorded() {
         grep -Eq '^qt6-base [0-9]' "$OUT_DIR/versions.txt"
 }
 
+# Whether the candidate's panel declares an IPC function. A candidate from
+# main lacks what only develop has; a row reaches its feature another way, or
+# says what it did not measure.
+candidate_has_ipc() {
+    grep -q "function $1(" Panel.qml
+}
+
 main_page() {
     local info depth shown tries
+    if ! candidate_has_ipc navInfo; then
+        # Before the page stack (#148): one level of pages, `page main` leaves it.
+        for tries in 1 2 3 4 5 6; do
+            dev/rig ipc page main >/dev/null || return 1
+            sleep 0.5
+            shown=$(dev/rig ipc pageState | jq -r '.shown') || return 1
+            [[ $shown == main ]] && return 0
+        done
+        return 1
+    fi
     for tries in 1 2 3 4 5 6; do
         info=$(dev/rig ipc navInfo) || return 1
         depth=$(jq -r '.depth' <<<"$info") || return 1
@@ -183,6 +200,13 @@ measured "Clipboard" \
     "The clipboard leaves on the user's act only" \
     "dev/clip-check --rig ID" "clip-check.log" \
     clip_check
+# clip-check points the mouse where clipTargets (#636) says; a running panel
+# without it leaves the mouse gestures unmeasured, and clip-check says so. The
+# row above then holds the keys and reads only.
+grep -q 'mouse gestures not measured' "$OUT_DIR/clip-check.log" &&
+    not_yet "Clipboard, mouse gestures" \
+        "A drag, a double or triple click and a middle click leave no selection to the shell" \
+        "dev/clip-check points the mouse through IPC clipTargets, which the candidate has not"
 
 measured "Versions recorded" \
     "The run records the Quickshell and Qt versions it tested" \
