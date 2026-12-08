@@ -412,7 +412,7 @@ class RegressionScript(unittest.TestCase):
         self.assertIn('fold_to "$key" true', body)
         self.assertIn('fold_to "$key" false', body)
         self.assertNotIn("fold_notifications", self.text)
-        for shot in ("headers-folded.png", "headers-open.png"):
+        for shot in ("headers-folded.png", "headers-open.png", "headers-open-$key.png"):
             with self.subTest(shot=shot):
                 before = body.split(shot)[0].rsplit("dev/rig screenshot", 1)[0]
                 self.assertIn("clear_toasts", before.rsplit("fold_to", 1)[1])
@@ -460,8 +460,18 @@ class RegressionScript(unittest.TestCase):
         look = self.text.split('look "First-run card"')[1].split("\n\n")[0]
         self.assertNotIn("password", look)
 
+    def test_each_open_header_is_shot_on_its_own(self):
+        """The open page can run past the screen's edge: each section is shot open alone (#713)."""
+        body = self.body("header_shots")
+        alone = body.split('headers-open.png"')[1]
+        self.assertIn('fold_to "$key" true', alone.split('headers-open-$key.png')[0])
+        self.assertIn('headers-open-$key.png', alone)
+        self.assertIn("headers-open-<section>.png", self.text.split('look "Section headers"')[1].split("\nelse")[0])
+
     def test_the_versions_are_recorded_as_pacman_names_them(self):
         self.assertIn("pacman -Q quickshell qt6-base", self.body("versions_recorded"))
+        row = self.text.split('measured "Versions recorded"')[1].split("versions_recorded")[0]
+        self.assertIn("pacman -Q quickshell qt6-base", row)
 
 
 if __name__ == "__main__":
