@@ -2337,7 +2337,10 @@ function setupItem(key, ctx) {
     if (permissionDenied(report.files.error) || (report.permissions && report.permissions.storage === false)) return is("ok")
     item.steps.push({ kind: "auto", label: "Mount its storage again", fix: { verb: "device", what: "remount" } })
     item.steps.push({ kind: "auto", label: "Restart KDE Connect", fix: { verb: "fix", what: "restart" }, fallback: true })
-    return is("broken", "Its storage did not mount: " + report.files.error)
+    // KDE Connect's own text (sshfs, an exit code) is plumbing: the card
+    // says what is wrong, and only Fix with AI reads the cause.
+    item.cause = String(report.files.error)
+    return is("broken", "Its storage did not open")
   }
   if (kind === "package") {
     // This computer's: it shows there, with its fix; here, where it is.
@@ -2518,7 +2521,7 @@ function setupItems(ctx) {
 }
 
 // A feature's row, from its items: { key, label, glyph, hint, state,
-// stateLabel, detail, steps, switchable, on, gateways, needs }. Worked
+// stateLabel, detail, cause (a broken item's own text, for Fix with AI), steps, switchable, on, gateways, needs }. Worked
 // out the same way for every feature: turned off > away > being read > not
 // on this device > needs attention > to set up > on.
 function featureState(f, items, ctx) {
@@ -2563,6 +2566,7 @@ function featureState(f, items, ctx) {
   var broken = first("broken")
   if (broken.length > 0) {
     missing.concat(broken).forEach(function(it) { row.steps = row.steps.concat(it.steps) })
+    if (broken[0].cause) row.cause = broken[0].cause
     return done("attention", broken[0].detail)
   }
   if (missing.length > 0) {
@@ -2645,6 +2649,8 @@ function featuresSummary(rows) {
 // `kind` "ask" leaves notification access to allow, "stopped" its
 // notifications stopped arriving, "broke" the contacts permission is gone
 // again (the panel adds the failed Allow).
+// Demo: KDE Connect's own text for a mount that failed ("unmounted").
+var DEMO_MOUNT_ERROR = "Error when accessing filesystem. sshfs finished with exit code 1"
 function demoFeatures(kind) {
   var plugins = {}
   ;["notifications", "sms", "contacts", "mprisremote", "telephony", "sftp", "share", "clipboard", "findmyphone", "battery", "ping"].forEach(function(k) {
@@ -2652,7 +2658,7 @@ function demoFeatures(kind) {
   })
   return { reachable: true, paired: true, links: ["LAN"], plugins: plugins,
            permissions: { notifications: kind !== "ask", sms: true, contacts: kind !== "ask" && kind !== "broke", phone: true, storage: true },
-           files: { sshfs: true, mounted: true, error: "" }, network: demoNetwork(""),
+           files: kind === "unmounted" ? { sshfs: true, mounted: false, error: DEMO_MOUNT_ERROR } : { sshfs: true, mounted: true, error: "" }, network: demoNetwork(""),
            notifications: kind === "stopped" ? { here: 0, device: 5 } : { here: null, device: null } }
 }
 
@@ -3819,7 +3825,7 @@ function settingsProblemsRaw(checks, ignored, devices) {
       var onlyReach = affects.every(function(r) { return r.page === "reach" })
       out.push({ where: String(d.id), opens: onlyReach ? "reach:" + d.id : "", whereLabel: d.title, whereKind: d.noun || "device", key: it.key,
                  label: affects.length > 2 && gateway ? gateway.label : affects.map(function(r) { return r.label }).join(", "),
-                 gateway: gateway ? gateway.label : "", detail: it.detail, steps: it.steps, tried: tried,
+                 gateway: gateway ? gateway.label : "", detail: it.detail, cause: it.cause || "", steps: it.steps, tried: tried,
                  affects: affects.map(function(r) { return r.key }) })
     })
     rows.forEach(function(r) {

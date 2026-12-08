@@ -1055,8 +1055,8 @@ Panel {
   // it writes what setupById reads.
   onFeatureRowsByIdChanged: Qt.callLater(resolvePendingFeatures)
   // Fix with AI: what is wrong, and what the plugin's own fix did.
-  function aiProblem(r) { return { label: r.label, where: viewedKind(), detail: r.detail || (r.pending ? r.pending.text : ""), tried: r.pending ? r.pending.tried : "" } }
-  function aiProblemOf(p) { return { label: p.label + (p.gateway ? " via " + p.gateway : ""), where: p.whereKind || "", detail: p.detail, tried: p.tried || "" } }
+  function aiProblem(r) { return { label: r.label, where: viewedKind(), detail: (r.detail || (r.pending ? r.pending.text : "")) + (r.cause ? ": " + r.cause : ""), tried: r.pending ? r.pending.tried : "" } }
+  function aiProblemOf(p) { return { label: p.label + (p.gateway ? " via " + p.gateway : ""), where: p.whereKind || "", detail: p.detail + (p.cause ? ": " + p.cause : ""), tried: p.tried || "" } }
   function viewedKind() { return device ? Model.deviceNoun(device) : "device" }
   function fixWithAi(what, index) {
     if (!phone) return
@@ -3179,7 +3179,8 @@ Panel {
     function unreadOnly(): string { root.toggleUnreadOnly(); return JSON.stringify({ on: root.unreadOnly, shown: root.sms ? root.sms.shownThreads.count : 0 }) }
     function forgetLastThread(): string { root.persistSettings({ lastThread: {} }); return "ok" }
     // Demo: the demo device's features in a state, to look at what a section
-    // says ("ask", "stopped", "broke"; "" as set up). Kept until `live`.
+    // says ("ask", "stopped", "broke", "unmounted": its storage did not
+    // mount; "" as set up). Kept until `live`.
     function demoFeature(kind: string): string {
       if (!root.phone || !root.phone.demo || !root.device) return "demo only"
       root.phone.demoFeature = kind
@@ -6450,12 +6451,12 @@ Panel {
                         Layout.fillWidth: true
                         textFormat: Text.PlainText
                         wrapMode: Text.WordWrap
-                        // What went wrong, in its own words: sshfs missing, a
-                        // mount left behind, or what KDE Connect said.
+                        // What went wrong, plainly: sshfs missing, or the
+                        // storage did not open. KDE Connect's own text is
+                        // plumbing; Fix with AI reads it.
                         text: root.photoInfo && root.photoInfo.missing === "sshfs"
                           ? "The gallery of " + Model.deviceLabel(root.device) + " needs sshfs on this computer"
-                          : root.photoInfo && root.photoInfo.dead ? root.photoInfo.error
-                          : "The gallery could not read " + Model.deviceLabel(root.device) + (root.photoInfo && root.photoInfo.error ? ": " + root.photoInfo.error : "")
+                          : "The gallery could not open the storage of " + Model.deviceLabel(root.device)
                         color: root.dim
                         font.family: root.fontFamily
                         font.pixelSize: Style.font.caption

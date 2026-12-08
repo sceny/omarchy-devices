@@ -2050,7 +2050,8 @@ Item {
       root.demoGallery = files
     }
   }
-  readonly property var photoInfo: demo ? { ok: true, photos: Model.demoPhotos(demoPicture, undefined, demoGallery),
+  readonly property var photoInfo: demo && demoFeature === "unmounted" ? { ok: false, error: Model.DEMO_MOUNT_ERROR }
+    : demo ? { ok: true, photos: Model.demoPhotos(demoPicture, undefined, demoGallery),
       albums: [{ name: "Camera", path: "/demo/DCIM/Camera", count: 842 }, { name: "Screenshots", path: "/demo/Pictures/Screenshots", count: 211 },
                { name: "WhatsApp Images", path: "/demo/WhatsApp Images", count: 96 }, { name: "WhatsApp Video", path: "/demo/WhatsApp Video", count: 41 },
                { name: "Download", path: "/demo/Download", count: 18 }] }
