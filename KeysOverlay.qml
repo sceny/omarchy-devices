@@ -48,22 +48,41 @@ BorderSurface {
   // A click on the card is the card's: the page under it takes none.
   MouseArea { anchors.fill: parent; acceptedButtons: Qt.AllButtons }
 
-  // Keeps the group holding the cursor in view as the groups fold.
+  // Keeps the group holding the cursor in view, unfolded: whole when it fits,
+  // else from its header (#738). It is found by its index and measured where
+  // the folds end, so it works while the card is still fading in (a hidden
+  // header holds no cursor) and while the groups fold. Opening, the list is
+  // placed at once; after that it glides.
   function follow() {
-    var item = cursorGlide.target
-    if (!item || !flick) return
-    var y = item.mapToItem(flick.contentItem, 0, 0).y
-    var maxY = Math.max(0, flick.contentHeight - flick.height)
+    if (!flick || !shown) return
+    var y = 0, top = -1, bottom = 0
+    for (var i = 0; i < groupRepeater.count; i++) {
+      var g = groupRepeater.itemAt(i)
+      if (!g) return
+      if (i === card.cursor) { top = y; bottom = y + g.finalHeight }
+      y += g.finalHeight + list.spacing
+    }
+    if (top < 0) return
+    var maxY = Math.max(0, y - list.spacing - flick.height)
+    var margin = Style.space(4)
     var to = flick.contentY
-    if (y < flick.contentY) to = Math.max(0, y - Style.space(4))
-    else if (y + item.height > flick.contentY + flick.height) to = Math.min(maxY, y + item.height + Style.space(4) - flick.height)
+    if (bottom - top + 2 * margin > flick.height || top < to) to = top - margin
+    else if (bottom > to + flick.height) to = bottom + margin - flick.height
+    to = Math.max(0, Math.min(maxY, to))
     if (Math.abs(to - flick.contentY) < 0.5) return
     glideY.stop()
+    if (!card.animate) { flick.contentY = to; return }
     glideY.from = flick.contentY
     glideY.to = to
     glideY.start()
   }
   onCursorChanged: Qt.callLater(follow)
+  onUnfoldedChanged: Qt.callLater(follow)
+  onShownChanged: Qt.callLater(follow)
+  onVisibleChanged: Qt.callLater(follow)
+  // The card taking its height (it opens, the panel resizes); a fold under
+  // way already glides to where it ends.
+  onHeightChanged: if (!glideY.running) Qt.callLater(follow)
   NumberAnimation { id: glideY; target: flick; property: "contentY"; duration: Model.MOTION.inMs * card.motion; easing.type: Easing.OutCubic }
 
   // The title, and how the overlay closes, stay put while the groups scroll.
@@ -119,12 +138,15 @@ BorderSurface {
       spacing: Style.space(4)
 
       Repeater {
+        id: groupRepeater
         model: card.groups
         Column {
           id: group
           required property var modelData
           required property int index
           readonly property bool open: card.unfolded === group.index
+          // Its height once its fold has ended.
+          readonly property real finalHeight: head.height + (open ? spacing + body.fullHeight : 0)
           width: list.width
           spacing: Style.space(2)
 
@@ -164,6 +186,7 @@ BorderSurface {
           }
 
           FoldBody {
+            id: body
             open: group.open
             motion: card.motion
             animate: card.animate

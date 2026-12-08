@@ -10,6 +10,8 @@ Item {
   property bool animate: true
   property alias spacing: bodyColumn.spacing
   default property alias content: bodyColumn.data
+  // The height it grows to, open: where a fold ends while it still moves.
+  readonly property real fullHeight: bodyColumn.implicitHeight
 
   width: parent ? parent.width : 0
   height: open ? bodyColumn.implicitHeight : 0
