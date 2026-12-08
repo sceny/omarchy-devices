@@ -266,9 +266,11 @@ class RegressionTest(unittest.TestCase):
         (bin_dir / "gh").write_text(
             "#!/bin/sh\necho 'To get started with GitHub CLI, please run:  gh auth login' >&2\nexit 4\n")
         (bin_dir / "gh").chmod(0o755)
-        env = dict(os.environ, PATH=f"{bin_dir}:{os.environ['PATH']}", GITHUB_API_URL=api_url)
+        env = {key: value for key, value in os.environ.items() if not key.lower().endswith("_proxy")}
+        env.update(PATH=f"{bin_dir}:{os.environ['PATH']}", GITHUB_API_URL=api_url, NO_PROXY="*")
         return subprocess.run(
-            ["python3", str(REGRESSION), self.sha, "--from-output", str(self.output), "--out", str(self.out)],
+            ["python3", str(REGRESSION), self.sha, "--from-output", str(self.output), "--out", str(self.out),
+             "--harness", "pr"],
             cwd=self.repo, capture_output=True, text=True, env=env,
         )
 
@@ -299,7 +301,7 @@ class RegressionTest(unittest.TestCase):
             done = self.run_without_gh_login(f"http://127.0.0.1:{server.server_port}")
         finally:
             server.shutdown()
-        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(done.returncode, 0, done.stderr + self.record())
         self.assertNotIn("Owner setup issues", self.record())
         self.assertIn("[#7 Check the bar](https://github.com/sceny/omarchy-devices/issues/7)", self.record())
         self.assertNotIn("A pull request", self.record())
