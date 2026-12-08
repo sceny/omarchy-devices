@@ -3199,6 +3199,20 @@ function demoContacts(picture) {
   ]
 }
 
+// The people a new message can go to, from contact cards: one entry per
+// number, as the bridge lists the synced cards for messages
+// ({name, number}, read_contacts).
+function contactNumbers(cards) {
+  var out = []
+  var list = cards || []
+  for (var i = 0; i < list.length; i++) {
+    var phones = list[i].phones || []
+    for (var p = 0; p < phones.length; p++)
+      if (phones[p] && phones[p].value) out.push({ name: String(list[i].name || ""), number: String(phones[p].value) })
+  }
+  return out
+}
+
 // ---- Many devices: profiles, order, attention, the pill's chips ----
 // (docs/design/multi-device.md). A device's profile is how the plugin shows
 // it; nothing about the device itself is stored.

@@ -1929,6 +1929,15 @@ test("contacts: the list by letter, a search by name and by digits", () => {
     "a row carries its photo, so the list shows the face")
 })
 
+test("contacts: a new message finds the demo's people by name, one entry per number", () => {
+  const people = M.contactNumbers(M.demoContacts())
+  assert.equal(people.length, 8, "every number of the six demo cards")
+  assert.deepEqual(people.filter(p => p.name === "Sam Chen").map(p => p.number), ["+15145550142", "+15145550143"])
+  assert.deepEqual(people[0], { name: "Alex Rivera", number: "+15145550123" })
+  assert.deepEqual(M.contactNumbers([{ name: "No number", phones: [] }, { name: "Blank", phones: [{ value: "" }] }]), [])
+  assert.deepEqual(M.contactNumbers(null), [])
+})
+
 test("contacts: a card's rows, in order, each with what it offers", () => {
   const rows = M.contactDetails(M.demoContacts()[0])
   assert.deepEqual(rows.map(r => r.kind), ["org", "phone", "phone", "email", "address", "website", "birthday", "note"])

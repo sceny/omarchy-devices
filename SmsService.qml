@@ -27,6 +27,11 @@ Item {
   property bool ready: false
   property int contactCount: 0
   property var contacts: []          // [{name, number}] from the phone's synced vCards
+  // Who the "To" field finds by name: in demo mode the made-up people of
+  // the demo's Contacts page, never the phone's real ones.
+  readonly property var demoPeople: Model.contactNumbers(Model.demoContacts())
+  readonly property var people: demo ? demoPeople : contacts
+  readonly property int peopleCount: demo ? demoPeople.length : contactCount
   property string lastError: ""
 
   readonly property alias threads: threadModel
@@ -503,9 +508,9 @@ Item {
       seenKeys[key] = true
       out.push({ name: name || "", number: number, title: name || Model.formatNumber(number), tid: tid })
     }
-    // Demo mode shows made-up people only: the phone's synced contacts are
-    // real, so they stay out of it (a screenshot of the demo is public).
-    var people = demo ? [] : contacts
+    // Demo mode shows made-up people only (`people`): the phone's synced
+    // contacts are real, so they stay out of it (a screenshot of the demo is
+    // public).
     for (var c = 0; c < people.length && out.length < (limit || 8); c++)
       consider(people[c].name, people[c].number, threadForAddress(people[c].number))
     for (var i = 0; i < threadModel.count && out.length < (limit || 8); i++) {
