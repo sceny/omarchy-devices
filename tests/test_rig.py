@@ -6,6 +6,7 @@ nothing here starts a rig. `dev/rig selftest cold` runs the cold end's part
 of the selftest the same way."""
 
 import hashlib
+import json
 import os
 import shutil
 import signal
@@ -636,6 +637,46 @@ class EventualChecksKeepTheirEvidence(Bash, unittest.TestCase):
         self.assertIn("answer 2", out.stdout)
         self.assertIn("pass after 2 attempt(s)", out.stdout)
         self.assertNotIn("qml: the shell line", out.stdout)
+
+
+class HostCompareSeesEveryChange(Bash, unittest.TestCase):
+    """The desktop guard compares whole snapshots: two windows that swap a value
+    hold the same lines and still differ."""
+
+    @staticmethod
+    def snapshot(a, b, empty=False):
+        clients = [] if empty else [
+            {"address": "0xa", "focusHistoryID": a[0], "workspace": a[1]},
+            {"address": "0xb", "focusHistoryID": b[0], "workspace": b[1]},
+        ]
+        return json.dumps({"available": True, "focused_window": "0xa", "clients": clients})
+
+    def compare(self, before, after):
+        for name, text in (("before.json", before), ("after.json", after)):
+            with open(os.path.join(self.tmp, name), "w") as f:
+                f.write(text)
+        out = self.bash(f'rig_host_compare {self.tmp}/before.json {self.tmp}/after.json; echo "status=$?"')
+        self.assertEqual(out.returncode, 0, out.stderr)
+        return out.stdout
+
+    def test_the_same_desktop_is_the_same(self):
+        snap = self.snapshot((0, 1), (1, 2))
+        out = self.compare(snap, snap)
+        self.assertEqual(out.strip(), "status=0")
+
+    def test_two_windows_that_swap_workspace_and_focus_differ(self):
+        out = self.compare(self.snapshot((0, 1), (1, 2)), self.snapshot((1, 2), (0, 1)))
+        self.assertIn("status=1", out)
+        self.assertIn("< clients.0.workspace = 1", out)
+        self.assertIn("> clients.0.workspace = 2", out)
+
+    def test_a_list_emptied_differs(self):
+        out = self.compare(self.snapshot((0, 1), (1, 2)), self.snapshot((0, 1), (1, 2), empty=True))
+        self.assertIn("status=1", out)
+
+    def test_no_desktop_is_nothing_to_compare(self):
+        out = self.compare('{"available":false}', self.snapshot((0, 1), (1, 2)))
+        self.assertEqual(out.strip(), "status=2")
 
 
 class ShellOutlivesTheCommandThatStartedIt(Bash, unittest.TestCase):
