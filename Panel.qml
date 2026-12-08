@@ -3228,7 +3228,7 @@ Panel {
         { key: "running", ok: true, label: "KDE Connect running", status: "Running", detail: "", fix: "", fixLabel: "" },
         { key: "firewall", ok: false, label: "Firewall lets devices in", status: "Closed", detail: "Ports 1714:1764 are closed; allow them from 192.168.1.0/24", fix: "firewall", fixLabel: "Allow" },
         { key: "network", ok: true, label: "On a network", status: "192.168.1.0/24", detail: "", fix: "", fixLabel: "" },
-        { key: "screen", ok: false, label: "scrcpy and adb", status: "Missing", detail: "Needed to open the phone's screen and apps", fix: "screen", fixLabel: "Install" }
+        { key: "screen", ok: false, label: "scrcpy and adb", status: "Missing", detail: "Needed to open a device's screen and apps", fix: "screen", fixLabel: "Install" }
       ]
       return JSON.stringify({ issues: root.computerIssues })
     }
