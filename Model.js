@@ -3818,6 +3818,23 @@ function autoKeep(tried, problems) {
   return next
 }
 
+// A check of this computer as a problem: a plain line on what it stops, no
+// state word and no plumbing (ports, ranges, package names). The check's own
+// status and detail stay on the diagnostics page and go to Fix with AI.
+var CHECK_STOPS = {
+  kdeconnect: "Your devices cannot connect to this computer",
+  firewall: "Your devices cannot reach this computer",
+  network: "Join the Wi-Fi your devices are on",
+  mesh: "Your devices cannot reach this computer from another network",
+  screen: "Needed to open a device's screen and apps",
+  sshfs: "Needed to show a device's photos and videos",
+  bluetooth: "Needed for calls with their audio here",
+  handsfree: "Needed for calls with their audio here"
+}
+function checkProblemLine(c) {
+  return CHECK_STOPS[c.key] || String(c.detail || "")
+}
+
 function settingsProblemsRaw(checks, ignored, devices) {
   var out = []
   connectionRows(checks, ignored).forEach(function(c) {
@@ -3829,7 +3846,8 @@ function settingsProblemsRaw(checks, ignored, devices) {
         if (r.needs.indexOf("package:" + c.key) >= 0 && r.state !== "off" && r.state !== "unavailable" && affects.indexOf(r.key) < 0) affects.push(r.key)
       })
     })
-    out.push({ where: "computer", whereLabel: "This computer", whereKind: "this computer", key: c.key, label: c.label, detail: c.status + (c.detail ? ": " + c.detail : ""), steps: [], affects: affects })
+    out.push({ where: "computer", whereLabel: "This computer", whereKind: "this computer", key: c.key, label: c.label, detail: checkProblemLine(c),
+              facts: c.status + (c.detail ? ": " + c.detail : ""), steps: [], affects: affects })
   })
   ;(devices || []).forEach(function(d) {
     var rows = d.rows || [], setup = d.setup || { items: [] }

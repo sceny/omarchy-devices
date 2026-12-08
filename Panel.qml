@@ -1056,7 +1056,7 @@ Panel {
   onFeatureRowsByIdChanged: Qt.callLater(resolvePendingFeatures)
   // Fix with AI: what is wrong, and what the plugin's own fix did.
   function aiProblem(r) { return { label: r.label, where: viewedKind(), detail: (r.detail || (r.pending ? r.pending.text : "")) + (r.cause ? ": " + r.cause : ""), tried: r.pending ? r.pending.tried : "" } }
-  function aiProblemOf(p) { return { label: p.label + (p.gateway ? " via " + p.gateway : ""), where: p.whereKind || "", detail: p.detail + (p.cause ? ": " + p.cause : ""), tried: p.tried || "" } }
+  function aiProblemOf(p) { return { label: p.label + (p.gateway ? " via " + p.gateway : ""), where: p.whereKind || "", detail: (p.facts || p.detail) + (p.cause ? ": " + p.cause : ""), tried: p.tried || "" } }
   function viewedKind() { return device ? Model.deviceNoun(device) : "device" }
   function fixWithAi(what, index) {
     if (!phone) return
