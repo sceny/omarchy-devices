@@ -624,6 +624,19 @@ test("key caps: one token each, the dot between alternatives", () => {
   assert.deepEqual(M.keyCaps("Esc"), ["Esc"])
 })
 
+test("key tokens: a combination's keys side by side, / between alternatives", () => {
+  const shown = keys => M.keyTokens(keys).map(t => t.sep ? "/" : `[${t.text}]`).join(" ")
+  assert.equal(shown("j k · ↑ ↓"), "[j] [k] / [↑] [↓]")
+  assert.equal(shown("Shift+J Shift+K"), "[Shift] [J] / [Shift] [K]")
+  assert.equal(shown("Tab Shift+Tab"), "[Tab] / [Shift] [Tab]")
+  assert.equal(shown("1–9 · Shift+H Shift+L"), "[1–9] / [Shift] [H] / [Shift] [L]")
+  assert.equal(shown("[ ]"), "[[] []]")
+  assert.equal(shown("- ="), "[-] [=]")
+  assert.equal(shown("?"), "[?]")
+  assert.ok(M.keysRows().every(g => g.items.every(i => i.tokens.length > 0 && !i.tokens[0].sep && !i.tokens[i.tokens.length - 1].sep)),
+    "every line starts and ends on a cap")
+})
+
 test("a tooltip names its key as Label (key); no key, no parentheses", () => {
   assert.equal(M.keyTip("Reply", "reply"), "Reply (r)")
   assert.equal(M.keyTip("Home", "home"), "Home (0)")

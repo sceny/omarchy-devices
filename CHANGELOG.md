@@ -8,6 +8,10 @@ GitHub release with these notes.
 
 ## Unreleased
 
+### Changes
+
+- [#727](https://github.com/sceny/omarchy-devices/issues/727) Keys overlay: drawn as Omarchy's own shortcut sheets (a title with how it closes, each description on the left and its keys as caps on the right, "/" between alternatives), on Omarchy's popups surface so it follows the theme's transparency, with the page dimmed under it. Its groups fold and open their places as before.
+
 ### Security
 
 - Copy code marks the sign-in code it copies as sensitive (`wl-copy --sensitive`, the hint a password manager gives), so Omarchy's clipboard history does not keep it on disk. The contact name copied for the contacts app's search is marked the same way. A copy you make yourself (a message, a contact detail, a selection) stays an ordinary copy.
