@@ -517,6 +517,18 @@ class SettingsRepeatersDrawOnlyTheirRows(unittest.TestCase):
         found = settings_repeaters_over_every_row(os.path.join(ROOT, "SettingsView.qml"))
         self.assertEqual(found, [], "\n".join(found))
 
+    def test_the_check_finds_one(self):
+        import tempfile
+        with tempfile.NamedTemporaryFile("w", suffix=".qml", delete=False) as f:
+            f.write("Item {\n  Repeater {\n    model: root.rows\n    ListRow {\n"
+                    "      required property var modelData\n      visible: modelData.kind === \"keys\"\n    }\n  }\n"
+                    "  Repeater {\n    model: root.rowsWhere(function(r) { return r.kind === \"keys\" })\n"
+                    "    ListRow { required property var modelData }\n  }\n}\n")
+        try:
+            self.assertEqual(len(settings_repeaters_over_every_row(f.name)), 1)
+        finally:
+            os.remove(f.name)
+
 
 def settings_hints_cut_short(path):
     """Lines of a Text drawing a row's description (`row.hint`) that elides
@@ -551,18 +563,6 @@ class SettingsHintsWrap(unittest.TestCase):
                     "  Text {\n    text: r.row.label\n    elide: Text.ElideRight\n  }\n}\n")
         try:
             self.assertEqual(len(settings_hints_cut_short(f.name)), 1)
-        finally:
-            os.remove(f.name)
-
-    def test_the_check_finds_one(self):
-        import tempfile
-        with tempfile.NamedTemporaryFile("w", suffix=".qml", delete=False) as f:
-            f.write("Item {\n  Repeater {\n    model: root.rows\n    ListRow {\n"
-                    "      required property var modelData\n      visible: modelData.kind === \"keys\"\n    }\n  }\n"
-                    "  Repeater {\n    model: root.rowsWhere(function(r) { return r.kind === \"keys\" })\n"
-                    "    ListRow { required property var modelData }\n  }\n}\n")
-        try:
-            self.assertEqual(len(settings_repeaters_over_every_row(f.name)), 1)
         finally:
             os.remove(f.name)
 
