@@ -170,11 +170,44 @@ class RegressionTest(unittest.TestCase):
         self.assertEqual(done.returncode, 1, done.stderr)
 
     def test_a_commit_without_config_exits_one(self):
+        (self.repo / "dev" / "other").write_text("x\n")
+        git(self.repo, "add", "dev/other")
         git(self.repo, "rm", "-q", "dev/regression.json")
         git(self.repo, "commit", "-q", "-m", "drop config")
         done = self.run_regression(sha=git(self.repo, "rev-parse", "HEAD"))
         self.assertEqual(done.returncode, 1)
         self.assertIn("has no dev/regression.json", done.stderr)
+
+    def drop_dev(self):
+        git(self.repo, "rm", "-q", "-r", "dev")
+        git(self.repo, "commit", "-q", "-m", "a main-based candidate has no dev/")
+        return git(self.repo, "rev-parse", "HEAD")
+
+    def test_a_candidate_without_dev_is_read_with_the_harness_config(self):
+        sha = self.drop_dev()
+        done = self.run_regression(sha=sha)
+        self.assertEqual(done.returncode, 2, done.stderr)
+        harness = git(ROOT, "rev-parse", "HEAD")
+        self.assertIn(f"- Configuration: `dev/regression.json` and `dev/regression.sh` from the harness, "
+                      f"[{harness[:7]}](https://github.com/sceny/omarchy-devices/commit/{harness}): "
+                      "the candidate has no `dev/`", self.record())
+        owner_only = json.loads((ROOT / "dev" / "regression.json").read_text())["owner_only"]
+        self.assertIn(f"| {owner_only[0]['what']} |", self.record())
+
+    def test_a_candidate_with_dev_names_its_own_config(self):
+        self.run_regression()
+        self.assertIn("- Configuration: `dev/regression.json` and `dev/regression.sh` from the candidate",
+                      self.record())
+
+    def test_a_candidate_without_dev_on_its_own_harness_exits_one(self):
+        done = self.run_regression("--harness", "pr", sha=self.drop_dev())
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("has no dev/", done.stderr)
+
+    def test_another_plugin_without_dev_exits_one(self):
+        done = self.run_regression("--repo", "sceny/omarchy-paperclipai", sha=self.drop_dev())
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("has no dev/", done.stderr)
 
     def test_a_config_with_a_wrong_type_exits_one(self):
         (self.repo / "dev" / "regression.json").write_text(json.dumps({**CONFIG, "marketplace": "no"}))
