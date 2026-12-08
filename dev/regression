@@ -12,6 +12,10 @@ latest release (`dev/sandbox run --base`) to install and upgrade from. --base
 names that commit instead of asking GitHub.
 The configuration and the script are read from the candidate itself. This
 harness is shared: each plugin runs the same code with its own configuration.
+A candidate with no dev/ at all (an urgent fix's, based on main) of this
+harness's own plugin, run with --harness develop, is read with the harness's
+own dev/regression.json and checks script instead, and the record names that
+source and its commit.
 
 The record (regression-record.md) is built only from what the run measured:
 the sandbox's summary.json, the rig's summary.txt, the script's features.tsv
@@ -92,10 +96,34 @@ def candidate_tree(repo, sha):
     return done.stdout.strip()
 
 
-def load_config(repo, sha):
-    text = candidate_file(repo, sha, CONFIG)
+def harness_commit():
+    done = subprocess.run(["git", "-C", str(HERE), "rev-parse", "HEAD"], capture_output=True, text=True)
+    return done.stdout.strip() if done.returncode == 0 else "unknown"
+
+
+def config_source(repo, sha, harness):
+    """Where the configuration and the script come from: the candidate's own dev/, or,
+    for this plugin's candidate with no dev/ at all run on develop's harness, the harness's."""
+    if candidate_file(repo, sha, "dev") is not None:
+        return None
+    if repo != DEFAULT_REPO or harness != "develop":
+        fail(f"{repo} at {sha[:12]} has no dev/, and only {DEFAULT_REPO} with --harness develop "
+             "reads the harness's own configuration")
+    return harness_commit()
+
+
+def read_file(repo, sha, path, source):
+    if source is None:
+        return candidate_file(repo, sha, path)
+    local = HERE.parent / path
+    return local.read_text() if local.is_file() else None
+
+
+def load_config(repo, sha, source):
+    text = read_file(repo, sha, CONFIG, source)
     if text is None:
-        fail(f"{repo} at {sha[:12]} has no {CONFIG}")
+        where = f"{repo} at {sha[:12]}" if source is None else f"the harness at {source[:12]}"
+        fail(f"{where} has no {CONFIG}")
     try:
         config = json.loads(text)
     except ValueError as error:
@@ -270,7 +298,7 @@ def cell(text):
     return str(text).replace("|", "\\|").replace("\n", " ")
 
 
-def render(repo, sha, tree, when, summary, rows, owner, code, base_label=""):
+def render(repo, sha, tree, when, summary, rows, owner, code, base_label="", source=None, script=""):
     verdict_text = {0: "PASS", 1: "FAIL", 2: "NOT PASS (rows not yet checked)"}[code]
     counts = {status: sum(1 for row in rows if row[3] == status) for status in (PASS, FAIL, NOT_YET, LOOK)}
     lines = [
@@ -279,6 +307,13 @@ def render(repo, sha, tree, when, summary, rows, owner, code, base_label=""):
         f"- Candidate: [{sha[:7]}](https://github.com/{repo}/commit/{sha}), tree `{tree}`",
         f"- Run: {when}" + (f", {summary['seconds']} s in the sandbox" if summary else ", no sandbox summary"),
     ]
+    if source is None:
+        lines.append(f"- Configuration: `{CONFIG}` and `{script}` from the candidate")
+    else:
+        at = ("its commit unknown" if source == "unknown"
+              else f"[{source[:7]}](https://github.com/{DEFAULT_REPO}/commit/{source})")
+        lines.append(f"- Configuration: `{CONFIG}` and `{script}` from the harness, {at}: "
+                     "the candidate has no `dev/`")
     base = (summary or {}).get("base")
     if base:
         lines.append(f"- Upgrade from: {base_label + ' ' if base_label else ''}"
@@ -325,7 +360,8 @@ def main(argv):
     if args.base is not None and not re.fullmatch(r"[0-9a-f]{40}", args.base):
         fail(f"--base must be 40 lowercase hex characters, got: {args.base}")
     tree = candidate_tree(args.repo, args.sha)
-    config = load_config(args.repo, args.sha)
+    source = config_source(args.repo, args.sha, args.harness)
+    config = load_config(args.repo, args.sha, source)
 
     name = args.repo.split("/")[1]
     out = args.out or Path(Path.home(), ".local", "state", name, "regression", args.sha[:12])
@@ -335,9 +371,9 @@ def main(argv):
     if args.from_output:
         output = args.from_output
     else:
-        script_text = candidate_file(args.repo, args.sha, config["script"])
+        script_text = read_file(args.repo, args.sha, config["script"], source)
         if script_text is None:
-            fail(f"{config['script']} is missing at {args.sha[:12]}")
+            fail(f"{config['script']} is missing at {(source or args.sha)[:12]}")
         script = out / "checks.sh"
         script.write_text(script_text)
         output = out / "sandbox-output"
@@ -369,7 +405,8 @@ def main(argv):
     code = verdict(rows)
     when = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
     record = out / "regression-record.md"
-    record.write_text(render(args.repo, args.sha, tree, when, summary, rows, owner, code, base_label))
+    record.write_text(render(args.repo, args.sha, tree, when, summary, rows, owner, code, base_label,
+                             source, config["script"]))
     print(f"regression: record written to {record}", file=sys.stderr)
     return code
 

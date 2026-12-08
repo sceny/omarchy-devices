@@ -6,6 +6,12 @@ Each version, newest first, grouped by what it touches. `omarchy plugin
 update sceny.devices` brings the latest; each is a tag (`vX.Y.Z`) and a
 GitHub release with these notes.
 
+## Unreleased
+
+### Security
+
+- Copy code marks the sign-in code it copies as sensitive (`wl-copy --sensitive`, the hint a password manager gives), so Omarchy's clipboard history does not keep it on disk. The contact name copied for the contacts app's search is marked the same way. A copy you make yourself (a message, a contact detail, a selection) stays an ordinary copy.
+
 ## 1.0.0 — 2026-12-07
 
 ### Highlights

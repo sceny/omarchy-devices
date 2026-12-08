@@ -106,12 +106,25 @@ rig_assert_eventually() {
   # rig_assert_eventually <name> <seconds> <message> <command...>
   # For conditions the shell reaches asynchronously. `omarchy plugin add`
   # returns as soon as it has asked the shell to rescan, so "the shell lists
-  # it" is true a moment later, not immediately.
+  # it" is true a moment later, not immediately. $RIG_EVIDENCE/<name>.log
+  # holds each answer that differs from the one before it, with its second,
+  # so a failure shows what the condition answered and when; a failure adds
+  # the tail of the shell's log.
   local name=$1 budget=$2 message=$3
   shift 3
+  local log="$RIG_EVIDENCE/$name.log" start=$SECONDS out last="" status attempt=0
   local deadline=$((SECONDS + budget))
+  printf '$ %s\n---\n' "$*" >"$log"
   while ((SECONDS < deadline)); do
-    if "$@" >/dev/null 2>&1; then
+    attempt=$((attempt + 1))
+    status=0
+    out=$("$@" 2>&1) || status=$?
+    if [[ "$status $out" != "$last" ]]; then
+      printf '[%ss, attempt %s] exit=%s\n%s\n' "$((SECONDS - start))" "$attempt" "$status" "$out" >>"$log"
+      last="$status $out"
+    fi
+    if ((status == 0)); then
+      printf -- '---\npass after %s attempt(s)\n' "$attempt" >>"$log"
       rig_ok "$name"
       RIG_CHECK_PASS=$((RIG_CHECK_PASS + 1))
       RIG_CHECK_NAMES+=("$name")
@@ -120,7 +133,12 @@ rig_assert_eventually() {
     fi
     sleep 0.5
   done
-  rig_fail "$name — $message (still false after ${budget}s)"
+  {
+    printf -- '---\nstill false after %ss, %s attempt(s)\n' "$budget" "$attempt"
+    printf -- '--- the shell log, last 200 lines\n'
+    tail -n 200 "$RIG_LOGS/shell.log" 2>/dev/null || printf '(no shell log)\n'
+  } >>"$log"
+  rig_fail "$name — $message (still false after ${budget}s) — see $log"
   RIG_CHECK_FAIL=$((RIG_CHECK_FAIL + 1))
   RIG_CHECK_NAMES+=("$name")
   RIG_CHECK_RESULTS+=("FAIL $message")
@@ -128,6 +146,31 @@ rig_assert_eventually() {
 }
 
 # ------------------------------------------------------------- the checks ----
+
+rig_check_all() {
+  # Every check, in order, on the package built from the tree as it is now:
+  # `dev/sandbox dev sync` changes the tree and nothing else, so a package left
+  # by the last `up` or `sync` would be an older tree's.
+  rig_say "Package"
+  rig_build_package_repo
+  rig_plugin_installed && omarchy plugin remove "$RIG_PLUGIN_ID" --yes >/dev/null 2>&1
+  rig_check_host_untouched
+  rig_check_lease
+  rig_check_shell_services_off
+  rig_check_manifest
+  rig_check_cold_install
+  rig_check_enable
+  rig_check_devices
+  rig_check_clipboard
+  rig_check_screenshot
+  rig_check_hidden
+  rig_check_repeat_install
+  rig_check_disable
+  rig_check_remove
+  rig_check_shell_services_off
+  rig_check_host_untouched
+  rig_check_hidden
+}
 
 rig_check_manifest() {
   rig_say "Manifest"
@@ -337,8 +380,45 @@ rig_check_devices() {
   rig_bridge_ns screen-close "$(rig_phone_id)" >/dev/null 2>&1
   rig_assert_eventually devices-screen-closed 30 "the scrcpy window is still open after close" \
     rig_screen_window_gone
+  # The panel's adb QR pairing with the code on stdin (#284): a wrong code is
+  # refused, so a pairing that completes is the QR's code reaching adb pair.
+  rig_record devices-adb-pair-wrong-code-refused 0 rig_adb_qr_pair wrongcode
+  rig_record devices-adb-pair-qr 0 rig_adb_qr_pair
   rig_assert devices-host-phone-untouched "the owner's kdeconnectd, adb or emulator changed" \
     rig_phone_host_unchanged "$RIG_EVIDENCE/host-phone-before.txt"
+}
+
+rig_check_clipboard() {
+  # The clipboard leaves on the user's act (#298). One marker, copied here:
+  # with auto-share off it must not reach the phone by itself, then the
+  # Clipboard shortcut's send must bring it. The send is the positive
+  # control: it proves the daemon saw the copy, so the first check is not
+  # passing on a daemon that sees no clipboard at all. The plugin reads its
+  # file only as it loads, so it is reloaded before each copy and runs what
+  # the file says; with auto-share on (the negative control) a copy reaches
+  # the phone with no send, so copy-stays-here can fail.
+  [[ -n ${RIG_NETNS_PID:-} ]] || {
+    rig_warn "no phone in this rig (--no-phone); the clipboard checks are skipped"
+    return 0
+  }
+  rig_say "Clipboard"
+  local marker="rig-clip-$RANDOM$RANDOM-$SECONDS" shared="rig-clip-shared-$RANDOM$RANDOM-$SECONDS"
+  rig_assert_eventually clipboard-auto-share-off 60 "the plugin did not turn KDE Connect's auto-share off for the phone" \
+    rig_phone_auto_share_off
+  rig_assert clipboard-phone-reads "the phone's clipboard cannot be read" \
+    rig_phone_clipboard
+  rig_record clipboard-auto-share-on 0 rig_phone_auto_share_on
+  rig_copy_here "$shared"
+  rig_assert_eventually clipboard-shared-copy-arrives 20 "with auto-share on, a copy made here did not reach the phone, so copy-stays-here cannot fail" \
+    rig_phone_clipboard_is "$shared"
+  rig_record clipboard-auto-share-restored 0 rig_phone_auto_share_restore
+  rig_copy_here "$marker"
+  sleep 10
+  rig_assert clipboard-copy-stays-here "a copy made here reached the phone with no send" \
+    rig_phone_clipboard_is_not "$marker"
+  rig_record clipboard-send 0 rig_phone_clipboard_send
+  rig_assert_eventually clipboard-send-arrives 20 "the Clipboard shortcut's send did not reach the phone" \
+    rig_phone_clipboard_is "$marker"
 }
 
 rig_check_summary() {

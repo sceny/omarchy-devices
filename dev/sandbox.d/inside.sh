@@ -166,6 +166,8 @@ rig-ci)
   seed_rig
   # the rig's compositor start-up race is lost more often in a container
   RIG_COMPOSITOR_OUTSIDE_NS=1 RIG_COMPOSITOR_ATTEMPTS=60 unit rig-ci env dev/rig ci --evidence "$OUT/rig" || status=$?
+  # A bring-up that failed keeps its logs only in this container: out with them.
+  ((status)) && cp -r "/tmp/omarchy-plugin-rig-$(id -u)/last-failed-up" "$OUT/rig-up-failed" 2>/dev/null
   collect_rig
   ;;
 script)

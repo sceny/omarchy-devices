@@ -43,6 +43,9 @@ WRITE_ALLOWED = {
     ("review-on-head.yml", "review-on-head"): {
         "actions": "re-runs this check's own failed runs on the head once a run finds a review on it, so the red push run does not block a reviewed head",
     },
+    ("counting-review.yml", "counting-review"): {
+        "actions": "re-runs this check's own failed runs on the head once a review counts, so the red run from before the review does not block the merge",
+    },
 }
 
 # An expression in a run line is shell the author of its value writes, unless
@@ -284,6 +287,198 @@ class ShippedWorkflows(unittest.TestCase):
             self.assertEqual(granted, set(scopes), "%s: the list and the file differ" % job)
             for scope, reason in scopes.items():
                 self.assertGreater(len(reason.split()), 4, "%s %s: say why" % (job, scope))
+
+
+class ReviewOnHead(unittest.TestCase):
+    """The review-on-head check counts only reviews on the head by someone with
+    write access to the repository, read from the collaborator permission: the
+    workflow's token sees a member whose organisation membership is private with
+    no MEMBER association. The step's own script runs, with `gh` answering from
+    fixtures."""
+
+    HEAD = "a" * 40
+    REPO = "owner/repo"
+    PR = "7"
+    # `gh api [--paginate] PATH [--jq FILTER]`, answered from FIXTURES (path ->
+    # pages); a path not there is a 404.
+    STUB = """#!/usr/bin/env python3
+import json, os, subprocess, sys
+args = sys.argv[1:]
+assert args[0] == "api", args
+path = next(a for a in args[1:] if a.startswith("repos/"))
+jq = args[args.index("--jq") + 1] if "--jq" in args else None
+pages = json.load(open(os.environ["FIXTURES"])).get(path)
+if pages is None:
+    sys.stderr.write("HTTP 404: Not Found\\n")
+    sys.exit(1)
+text = "".join(json.dumps(page) for page in pages)
+if jq:
+    text = subprocess.run(["jq", "-r", jq], input=text, capture_output=True, text=True, check=True).stdout
+sys.stdout.write(text)
+"""
+
+    def run_step(self, reviews, permissions):
+        with open(os.path.join(WORKFLOWS, "review-on-head.yml")) as handle:
+            tree = load(handle.read(), "review-on-head.yml")
+        steps = [s for s in tree["jobs"]["review-on-head"]["steps"] if s.get("name") == "A review on the head commit"]
+        self.assertEqual(len(steps), 1, "review-on-head.yml: the review step is not found")
+        script = steps[0]["run"][2]
+        prefix = os.path.join("repos", self.REPO)
+        fixtures = {"%s/pulls/%s/reviews" % (prefix, self.PR): reviews}
+        for login, permission in permissions.items():
+            fixtures["%s/collaborators/%s/permission" % (prefix, login)] = [{"permission": permission}]
+        with tempfile.TemporaryDirectory() as tmp:
+            stub = os.path.join(tmp, "gh")
+            with open(stub, "w") as handle:
+                handle.write(self.STUB)
+            os.chmod(stub, 0o755)
+            with open(os.path.join(tmp, "fixtures.json"), "w") as handle:
+                json.dump(fixtures, handle)
+            env = dict(os.environ, PATH=tmp + os.pathsep + os.environ["PATH"], FIXTURES=os.path.join(tmp, "fixtures.json"),
+                       REPO=self.REPO, PR=self.PR, HEAD=self.HEAD)
+            env.pop("BASH_ENV", None)  # a startup file could put another gh first
+            run = subprocess.run(["bash", "-e", "-c", script], env=env, capture_output=True, text=True)
+        return run.returncode, run.stdout + run.stderr
+
+    @staticmethod
+    def review(login, state="COMMENTED", association="NONE", commit=None):
+        return {"commit_id": commit or ReviewOnHead.HEAD, "state": state,
+                "author_association": association, "user": {"login": login}}
+
+    def test_a_writer_whose_membership_is_private_counts(self):
+        for permission in ("admin", "write"):
+            for association in ("CONTRIBUTOR", "NONE"):
+                for state in ("COMMENTED", "APPROVED"):
+                    with self.subTest(permission=permission, association=association, state=state):
+                        code, out = self.run_step([[self.review("member", state, association)]], {"member": permission})
+                        self.assertEqual(code, 0, out)
+                        self.assertIn("reviews on %s: 1" % self.HEAD, out)
+
+    def test_a_stranger_empty_comment_review_does_not_count(self):
+        for permission in ("read", "none", None):
+            with self.subTest(permission=permission):
+                permissions = {"stranger": permission} if permission else {}
+                code, out = self.run_step([[self.review("stranger", "COMMENTED", "MEMBER")]], permissions)
+                self.assertNotEqual(code, 0, out)
+                self.assertIn("reviews on %s: 0" % self.HEAD, out)
+
+    def test_a_review_on_another_commit_dismissed_or_by_a_deleted_account_does_not_count(self):
+        deleted = dict(self.review("member"), user=None)
+        for review in (self.review("member", commit="b" * 40), self.review("member", "DISMISSED"), deleted):
+            with self.subTest(review=review):
+                code, out = self.run_step([[review]], {"member": "admin"})
+                self.assertNotEqual(code, 0, out)
+
+    def test_every_page_is_read(self):
+        code, out = self.run_step([[self.review("stranger")], [self.review("member", "APPROVED")]],
+                                  {"stranger": "read", "member": "write"})
+        self.assertEqual(code, 0, out)
+        self.assertIn("reviews on %s: 1" % self.HEAD, out)
+
+
+def expression(text, context):
+    """The value of a `${{ }}` expression of the kind a concurrency group uses:
+    context paths, quoted strings, `==`, `!=`, `&&`, `||` and parentheses, with
+    GitHub's falsy values (null, '', false, 0). Anything else raises."""
+    tokens = re.findall(r"\s*('[^']*'|==|!=|&&|\|\||[()]|[\w.-]+)", text)
+    if "".join(tokens).replace(" ", "") != text.replace(" ", ""):
+        raise Unreadable("an expression this reader does not know: %r" % text)
+    tokens = [t.strip() for t in tokens]
+    at = [0]
+
+    def peek():
+        return tokens[at[0]] if at[0] < len(tokens) else None
+
+    def take():
+        at[0] += 1
+        return tokens[at[0] - 1]
+
+    def atom():
+        token = take()
+        if token == "(":
+            value = either()
+            if take() != ")":
+                raise Unreadable("an unclosed parenthesis: %r" % text)
+            return value
+        if token.startswith("'"):
+            return token[1:-1]
+        value = context
+        for part in token.split("."):
+            value = value.get(part) if isinstance(value, dict) else None
+        return value
+
+    def compare():
+        value = atom()
+        while peek() in ("==", "!="):
+            op, other = take(), atom()
+            value = (value == other) == (op == "==")
+        return value
+
+    def both():
+        value = compare()
+        while peek() == "&&":
+            take()
+            other = compare()
+            value = other if value not in (None, "", False, 0) else value
+        return value
+
+    def either():
+        value = both()
+        while peek() == "||":
+            take()
+            other = both()
+            value = value if value not in (None, "", False, 0) else other
+        return value
+
+    value = either()
+    if peek() is not None:
+        raise Unreadable("not read: %r in %r" % (peek(), text))
+    return value
+
+
+class PublicTextConcurrency(unittest.TestCase):
+    """The required public-text check counts every run on the pull request's head,
+    and a cancelled run stays red beside the one that passed: a review posted while
+    the push's run is going cancelled it. A run on the head (its push, an edit, a
+    review, a review comment) never shares a concurrency group, so none is ever
+    cancelled; a comment or an issue run, on the default branch's commit, still
+    cancels the older run on its number."""
+
+    PR = 7
+
+    def group(self, event, run_id, payload):
+        with open(os.path.join(WORKFLOWS, "public-text.yml")) as handle:
+            tree = load(handle.read(), "public-text.yml")
+        template = tree["concurrency"]["group"]
+        context = {"github": {"event_name": event, "run_id": run_id, "event": payload}}
+        return re.sub(r"\$\{\{(.*?)\}\}", lambda m: str(expression(m.group(1), context) or ""), template)
+
+    def head_runs(self):
+        pull = {"pull_request": {"number": self.PR, "head": {"sha": "a" * 40}}}
+        return [(event, pull) for event in ("pull_request", "pull_request_review", "pull_request_review_comment")
+                for _ in range(2)]
+
+    def test_no_run_on_the_head_shares_a_group(self):
+        events = self.head_runs() + [("issue_comment", {"issue": {"number": self.PR}}),
+                                     ("issues", {"issue": {"number": self.PR}}),
+                                     ("merge_group", {}), ("push", {})]
+        groups = [self.group(event, 1000 + n, payload) for n, (event, payload) in enumerate(events)]
+        for n, (event, _) in enumerate(self.head_runs()):
+            with self.subTest(event=event, run=n):
+                others = groups[:n] + groups[n + 1:]
+                self.assertNotIn(groups[n], others, "a %s run shares its group and can be cancelled" % event)
+
+    def test_a_newer_comment_cancels_the_older(self):
+        comment = {"issue": {"number": self.PR}}
+        self.assertEqual(self.group("issue_comment", 1, comment), self.group("issue_comment", 2, comment))
+        self.assertEqual(self.group("issues", 1, comment), self.group("issues", 2, comment))
+
+    def test_the_reader_knows_the_expression(self):
+        context = {"github": {"event_name": "issue_comment", "event": {"issue": {"number": 3}}}}
+        self.assertEqual(expression(" github.event_name == 'issue_comment' && 'c-' || '' ", context), "c-")
+        self.assertEqual(expression("(github.event.pull_request.number || github.event.issue.number)", context), 3)
+        with self.assertRaises(Unreadable):
+            expression("format('{0}', github.run_id)", context)
 
 
 class DevelopNotice(unittest.TestCase):
