@@ -537,7 +537,7 @@ with (a push to `main` has no pull request text).
 ## Regression on the emulator
 
 Panel QA runs the whole plugin in the sandbox, on the candidate: the head of
-`candidate-X.Y.Z`, by its full SHA:
+`candidate-X.Y.Z` (an urgent fix's: of `fix-X.Y.Z`), by its full SHA:
 
 ```bash
 dev/regression <sha>
@@ -552,6 +552,15 @@ the run also carries the commit of the plugin's latest release (`dev/sandbox run
 script installs that release and upgrades it to the candidate; the record names
 the commit, and an *Upgrade base* row fails a run that did not have it.
 `--base SHA` names another commit.
+
+An urgent fix's candidate (the head of `fix-X.Y.Z`, based on `main`) has no
+`dev/`. For this plugin, with `--harness develop`, the command then reads
+`dev/regression.json` and `dev/regression.sh` from its own checkout
+(`develop`'s), and the record's *Configuration* line names that commit; the
+candidate's SHA stays the one under test. A candidate with a `dev/` but no
+`dev/regression.json`, another plugin's candidate without `dev/`, or
+`--harness pr` stops with an error. A row of `develop`'s script that checks
+code the candidate does not have is a fail in the record, never left out.
 
 It runs `dev/sandbox run` with the configured steps (here the tests, `dev/rig ci`
 and `dev/regression.sh`), and writes `regression-record.md` from what they
