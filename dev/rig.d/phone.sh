@@ -299,9 +299,51 @@ rig_emulator_wait_data() {
   rig_die "the emulator's mobile data did not come up in ${RIG_PHONE_DATA_TIMEOUT}s, so nothing reaches its KDE Connect (see $RIG_LOGS/phone-logcat.log)"
 }
 
+rig_emulator_routes_ns() {
+  # True when the phone's default network has a route to the rig's address.
+  rig_adb_shell ip route get "$RIG_NS_ADDR" 2>&1 | grep -q " via "
+}
+
+rig_emulator_wait_route() {
+  # The daemon's identity reaches the phone from the rig's address, and the
+  # app connects back to it through the phone's default network (Wi-Fi). When
+  # the emulator sets wlan0's address again while Android installs Wi-Fi's
+  # routes, the default route fails ("Network is unreachable") and Android does
+  # not try again: every connect back fails, and the phone never shows up.
+  # Turning Wi-Fi off and on makes Android install the routes again.
+  local try wait=20 deadline note=""
+  for try in 1 2 3 4; do
+    deadline=$((SECONDS + wait))
+    ((try > 1)) && note=", after $((try - 1)) Wi-Fi restart(s)"
+    while ((SECONDS < deadline)); do
+      if rig_emulator_routes_ns; then
+        rig_ok "the emulator routes to the rig ($RIG_NS_ADDR)$note"
+        return 0
+      fi
+      sleep 2
+    done
+    ((try == 4)) && break
+    rig_warn "the emulator has no route to the rig ($RIG_NS_ADDR) after ${wait}s; turning its Wi-Fi off and on (try $try of 3)"
+    rig_adb_shell cmd wifi set-wifi-enabled disabled >/dev/null 2>&1
+    sleep 2
+    rig_adb_shell cmd wifi set-wifi-enabled enabled >/dev/null 2>&1
+    wait=40
+  done
+  rig_phone_logcat
+  rig_die "the emulator has no route to the rig ($RIG_NS_ADDR) after 3 Wi-Fi restarts, so its KDE Connect cannot connect back (see $RIG_LOGS/phone-net.log)"
+}
+
 rig_phone_logcat() {
   # The phone's side of a failed step, kept with the rig's logs.
   rig_adb -s "emulator-$RIG_EMU_PORT" logcat -d -b all -v time >"$RIG_LOGS/phone-logcat.log" 2>&1
+  # Where its packets can go: the KDE Connect app connects back to whatever
+  # address an identity came from.
+  {
+    rig_adb_shell ip addr
+    rig_adb_shell ip rule
+    rig_adb_shell ip route show table all
+    rig_adb_shell dumpsys connectivity
+  } >"$RIG_LOGS/phone-net.log" 2>&1
 }
 
 # ------------------------------------------------------------ KDE Connect app ----
@@ -484,6 +526,7 @@ rig_kdc_pair() {
   # phone side is driven through its own screen, as a person would.
   local id="" deadline
   rig_emulator_wait_data
+  rig_emulator_wait_route
   deadline=$((SECONDS + 90))
   while ((SECONDS < deadline)); do
     id=$(rig_kdc_devices --list-devices | head -n1)
