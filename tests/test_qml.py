@@ -517,6 +517,43 @@ class SettingsRepeatersDrawOnlyTheirRows(unittest.TestCase):
         found = settings_repeaters_over_every_row(os.path.join(ROOT, "SettingsView.qml"))
         self.assertEqual(found, [], "\n".join(found))
 
+
+def settings_hints_cut_short(path):
+    """Lines of a Text drawing a row's description (`row.hint`) that elides
+    it: the one line that explains the row is cut mid-word (#737). A
+    description wraps."""
+    text = open(path).read()
+    found = []
+    for m in re.finditer(r"\bText \{", text):
+        depth, i = 0, m.end() - 1
+        while i < len(text):
+            depth += {"{": 1, "}": -1}.get(text[i], 0)
+            if depth == 0:
+                break
+            i += 1
+        body = text[m.end():i]
+        if re.search(r"\brow\.hint\b", body) and "elide:" in body:
+            found.append("%s:%d: a row's description is elided; wrap it (wrapMode: Text.WordWrap)"
+                         % (os.path.basename(path), text.count("\n", 0, m.start()) + 1))
+    return found
+
+
+class SettingsHintsWrap(unittest.TestCase):
+    def test_no_row_description_is_elided(self):
+        found = settings_hints_cut_short(os.path.join(ROOT, "SettingsView.qml"))
+        self.assertEqual(found, [], "\n".join(found))
+
+    def test_the_check_finds_one(self):
+        import tempfile
+        with tempfile.NamedTemporaryFile("w", suffix=".qml", delete=False) as f:
+            f.write("Item {\n  Text {\n    text: r.row.hint || \"\"\n    elide: Text.ElideRight\n  }\n"
+                    "  Text {\n    text: r.row.hint || \"\"\n    wrapMode: Text.WordWrap\n  }\n"
+                    "  Text {\n    text: r.row.label\n    elide: Text.ElideRight\n  }\n}\n")
+        try:
+            self.assertEqual(len(settings_hints_cut_short(f.name)), 1)
+        finally:
+            os.remove(f.name)
+
     def test_the_check_finds_one(self):
         import tempfile
         with tempfile.NamedTemporaryFile("w", suffix=".qml", delete=False) as f:

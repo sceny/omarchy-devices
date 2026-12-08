@@ -18,6 +18,7 @@ GitHub release with these notes.
 
 ### Fixes
 
+- [#737](https://github.com/sceny/omarchy-devices/issues/737) Settings: a row's description wraps to a second line instead of being cut mid-word (*For all devices*, the Apps row), and a taller row still glides to the right place when moved.
 - Pairing the screen with a QR code connects even when the phone takes a few seconds to trust this computer: the connect is made again until adb holds the phone, and a pairing that never connects says so instead of reading as done.
 
 ## 1.0.0 — 2026-12-07

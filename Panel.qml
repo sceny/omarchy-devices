@@ -3612,7 +3612,7 @@ Panel {
     function glide(kind: string, pos: int, delta: int): string {
       var ok = settingsView.glideMove(kind, pos, delta)
       var o = settingsView.orderFor(kind)
-      return JSON.stringify({ ok: ok, from: o ? o.from : null, to: o ? o.to : null, count: o ? o.count : null, itemSize: o ? o.itemSize : null, extent: o ? o.movingExtent : null })
+      return JSON.stringify({ ok: ok, from: o ? o.from : null, to: o ? o.to : null, count: o ? o.count : null, sizes: o ? o.sizes : null, extent: o ? o.movingExtent : null })
     }
     // A tab dropped at another tab's place, as a drag would (checks the
     // order kept for devices without a tab).

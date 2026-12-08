@@ -877,7 +877,9 @@ Column {
     implicitHeight: listContent.implicitHeight + Style.space(12)
     readonly property int place: listRow.row.kind === "device" ? (listRow.row.pos || 0) : -1
     readonly property bool moving: place >= 0 && deviceOrder.from === place
-    onHeightChanged: if (place >= 0) deviceOrder.itemSize = height
+    onHeightChanged: deviceOrder.keepSize(place, height)
+    onPlaceChanged: deviceOrder.keepSize(place, height)
+    Component.onCompleted: deviceOrder.keepSize(place, height)
     transform: ReorderShift { order: deviceOrder; index: listRow.place }
     z: moving ? 10 : 0
     // Solid while it moves, so the row it passes over never shows through.
@@ -944,7 +946,7 @@ Column {
           color: note !== "" || (listRow.row.issues || 0) > 0 ? Color.urgent : root.dim
           font.family: root.fontFamily
           font.pixelSize: Style.font.caption
-          elide: Text.ElideRight
+          wrapMode: Text.WordWrap
         }
         // This computer: a pill per thing it has, on, off (more can be set
         // up) or failing, in place of a one-word summary.
@@ -2053,7 +2055,9 @@ Column {
     implicitHeight: layoutContent.implicitHeight + Style.space(12)
     readonly property int place: layoutRow.row.kind === "layout" ? (layoutRow.row.pos || 0) : -1
     readonly property bool moving: place >= 0 && layoutOrder.from === place
-    onHeightChanged: if (place >= 0) layoutOrder.itemSize = height
+    onHeightChanged: layoutOrder.keepSize(place, height)
+    onPlaceChanged: layoutOrder.keepSize(place, height)
+    Component.onCompleted: layoutOrder.keepSize(place, height)
     transform: ReorderShift { order: layoutOrder; index: layoutRow.place }
     z: moving ? 10 : 0
     color: moving ? Qt.tint(root.panelBackground, fill) : (hasCursor ? fill : (current ? currentFill : "transparent"))
@@ -2104,7 +2108,7 @@ Column {
           color: root.dim
           font.family: root.fontFamily
           font.pixelSize: Style.font.caption
-          elide: Text.ElideRight
+          wrapMode: Text.WordWrap
         }
       }
 
@@ -2132,7 +2136,9 @@ Column {
     readonly property var order: root.orderFor(shortcutRow.row.kind)
     readonly property int place: shortcutRow.row.on === true ? (shortcutRow.row.pos || 0) : -1
     readonly property bool moving: place >= 0 && !!order && order.from === place
-    onHeightChanged: if (place >= 0 && order) order.itemSize = height
+    onHeightChanged: if (order) order.keepSize(place, height)
+    onPlaceChanged: if (order) order.keepSize(place, height)
+    Component.onCompleted: if (order) order.keepSize(place, height)
     transform: ReorderShift { order: shortcutRow.order; index: shortcutRow.place }
     z: moving ? 10 : 0
     color: moving ? Qt.tint(root.panelBackground, fill) : (hasCursor ? fill : (current ? currentFill : "transparent"))
@@ -2207,7 +2213,7 @@ Column {
           color: root.dim
           font.family: root.fontFamily
           font.pixelSize: Style.font.caption
-          elide: Text.ElideRight
+          wrapMode: Text.WordWrap
         }
       }
 
