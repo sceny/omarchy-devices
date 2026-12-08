@@ -12,6 +12,10 @@ GitHub release with these notes.
 
 - Copy code marks the sign-in code it copies as sensitive (`wl-copy --sensitive`, the hint a password manager gives), so Omarchy's clipboard history does not keep it on disk. The contact name copied for the contacts app's search is marked the same way. A copy you make yourself (a message, a contact detail, a selection) stays an ordinary copy.
 
+### Fixes
+
+- Pairing the screen with a QR code connects even when the phone takes a few seconds to trust this computer: the connect is made again until adb holds the phone, and a pairing that never connects says so instead of reading as done.
+
 ## 1.0.0 — 2026-12-07
 
 ### Highlights
