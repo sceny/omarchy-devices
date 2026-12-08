@@ -12,6 +12,7 @@ GitHub release with these notes.
 
 - The panel loads again on Omarchy 4.6.0, whose own WheelScroll took the place of the plugin's (#648).
 - The panel loads with Qt 6.12, which shows a file only the components its folder's `qmldir` lists: every component is listed, and a test fails when one used by name is not (#365).
+- Opening a conversation with a picture no longer logs a binding loop on the picture's preview (#160).
 
 ## 0.8.5 — 2026-10-14
 
