@@ -801,15 +801,38 @@ RIG_ADB_SVC_STOP=11   # IAdbManager.disablePairing()
 
 rig_phone_wireless_debugging_on() {
   # As a person turns it on: the setting, then Android's "Allow wireless
-  # debugging on this network?" answered Allow.
-  local deadline=$((SECONDS + 30))
-  rig_adb_shell settings put global adb_wifi_enabled 1 >/dev/null 2>&1
+  # debugging on this network?" answered Allow, until the phone announces its
+  # connect port. The setting can read 1 before Android has asked about the
+  # network and put it back to 0, and adbd's TLS server comes up after it:
+  # until then the port reads -1 (4294967295 in the parcel).
+  local deadline=$((SECONDS + 60))
   while ((SECONDS < deadline)); do
-    [[ $(rig_adb_shell settings get global adb_wifi_enabled 2>/dev/null | tr -d '\r') == 1 ]] && return 0
+    [[ $(rig_adb_shell settings get global adb_wifi_enabled 2>/dev/null | tr -d '\r') == 1 ]] ||
+      rig_adb_shell settings put global adb_wifi_enabled 1 >/dev/null 2>&1
+    rig_phone_connect_port >/dev/null && return 0
     rig_phone_tap_text "Allow" >/dev/null 2>&1
     sleep 1
   done
   return 1
+}
+
+rig_phone_connect_port() {
+  # The port the phone's adbd takes TLS connections on (IAdbManager.
+  # getAdbWirelessPort), printed; 1 while it announces none (-1 or 0).
+  local word
+  word=$(rig_adb_shell service call adb "$RIG_ADB_SVC_PORT" 2>/dev/null |
+    sed -n 's/.*Parcel([[:space:]]*[0-9a-f]\{8\} \([0-9a-f]\{8\}\).*/\1/p')
+  [[ -n $word ]] || return 1
+  word=$((16#$word))
+  ((word >= 1 && word <= 65535)) || return 1
+  echo "$word"
+}
+
+rig_phone_wireless_debugging_state() {
+  # What the phone says of Wireless debugging, for a run where it did not come up.
+  echo "adb_wifi_enabled=$(rig_adb_shell settings get global adb_wifi_enabled 2>/dev/null | tr -d '\r')"
+  echo "getAdbWirelessPort: $(rig_adb_shell service call adb "$RIG_ADB_SVC_PORT" 2>/dev/null | tr -d '\r' | tr -s ' \n' ' ')"
+  rig_adb_shell logcat -d -s AdbDebuggingManager:V adbd:V 2>/dev/null | tr -d '\r' | tail -n 20
 }
 
 rig_phone_listening_ports() {
@@ -827,8 +850,14 @@ rig_ns_tcp_open() {
 }
 
 rig_plugin_adb() {
-  # adb against the plugin's own adb server (a socket in the runtime folder).
-  "${RIG_IN_NS[@]}" env "ADB_SERVER_SOCKET=localfilesystem:$RIG_RUNTIME_DIR/sceny.devices/adb.sock" adb "$@"
+  # adb against the adb server the plugin under test uses: its own (a socket in
+  # the runtime folder, #320), or, for a bridge from before it (a candidate
+  # based on main), adb's default server, which in the namespace is the rig's.
+  if grep -q 'ADB_SERVER_SOCKET' "$RIG_PLUGIN_SRC_ABS/bin/kdeconnect-bridge" 2>/dev/null; then
+    "${RIG_IN_NS[@]}" env "ADB_SERVER_SOCKET=localfilesystem:$RIG_RUNTIME_DIR/sceny.devices/adb.sock" adb "$@"
+  else
+    rig_adb "$@"
+  fi
 }
 
 rig_adb_qr_pair() {
@@ -860,7 +889,9 @@ EOF
   # one transport per device, so the TLS connect after pairing would not show.
   rig_plugin_adb disconnect "$wifi" >/dev/null 2>&1
   rig_phone_wireless_debugging_on || {
-    echo "Wireless debugging did not turn on on the phone"
+    echo "Wireless debugging did not turn on on the phone: no connect port announced in 60 s"
+    rig_phone_wireless_debugging_state
+    rig_adb_shell settings put global adb_wifi_enabled 0 >/dev/null 2>&1
     rig_plugin_adb connect "$wifi" >/dev/null 2>&1
     return 1
   }
@@ -890,11 +921,10 @@ EOF
       [[ -n $pair_port ]] && break
       sleep 0.2
     done
-    connect_port=$(rig_adb_shell service call adb "$RIG_ADB_SVC_PORT" |
-      sed -n 's/.*Parcel([[:space:]]*[0-9a-f]\{8\} \([0-9a-f]\{8\}\).*/\1/p')
-    connect_port=$((16#${connect_port:-0}))
+    connect_port=$(rig_phone_connect_port) || connect_port=0
     if [[ -z $pair_port ]] || ((connect_port == 0)); then
-      echo "the phone opened no pairing port (pairing ${pair_port:-none}, connect $connect_port)"
+      echo "the phone opened no pairing port or announces no connect port (pairing ${pair_port:-none}, connect ${connect_port/#0/none})"
+      rig_phone_wireless_debugging_state
       status=1
     else
       echo "phone pairing port $pair_port, connect port $connect_port"
