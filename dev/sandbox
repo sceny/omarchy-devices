@@ -296,6 +296,20 @@ lease_give() { # <lease id>
   return 0
 }
 
+# A lease, then the store lock. The lease comes first, so a command waiting in the
+# allocator's queue holds no lock; but the allocator frees a lease not bound within
+# its start deadline (120 s), and a run holds the store lock to its end. So a lease
+# is never held across that wait: with the lock busy it goes back, the lock is
+# waited for, and a lease is taken again under it. TAKEN_* as lease_take.
+lease_and_store_lock() { # <class> <workload> [lease_take options]
+  lease_take "$@" || return
+  store_lock_try && return 0
+  lease_give "$TAKEN_LEASE"
+  step "lease $TAKEN_LEASE given back while the store lock is busy"
+  store_lock_acquire
+  lease_take "$@"
+}
+
 lease_bind() { # <lease id> <container id>
   "$SB_MACHINE_HOST" lease bind "$1" --container "$2" >/dev/null 2>&1 9>&- 8>&-
 }
@@ -399,14 +413,17 @@ slice_check() {
 # second call while held does nothing); the file descriptor closes with the
 # process, so a command that dies lets go of it.
 SB_LOCK_HELD=""
-store_lock_acquire() {
+store_lock_try() {
   [[ -z $SB_LOCK_HELD ]] || return 0
   mkdir -p -m 700 "$SB_STATE"
   exec 9>>"$SB_STATE/.lock" || die "the store lock $SB_STATE/.lock could not be opened"
-  if ! flock -n -x 9; then
-    warn "waiting for the store lock…"
-    flock -x 9 || die "the store lock could not be taken"
-  fi
+  flock -n -x 9 || return 1
+  SB_LOCK_HELD=1
+}
+store_lock_acquire() {
+  store_lock_try && return 0
+  warn "waiting for the store lock…"
+  flock -x 9 || die "the store lock could not be taken"
   SB_LOCK_HELD=1
 }
 store_lock_release() {
@@ -441,15 +458,13 @@ cmd_build() {
     die "build: $ref is not a revision of this checkout (read 5 times)"
 
   slice_check
-  # The lease before the store lock: a build waiting in the allocator's queue holds nothing.
-  lease_take sandbox:image "build $profile" || {
+  lease_and_store_lock sandbox:image "build $profile" || {
     local rc=$?
     fail "build: no sandbox:image lease from the allocator: $TAKEN_PUBLIC"
     exit "$rc"
   }
   SB_BUILD_LEASE=$TAKEN_LEASE SB_BUILD_GIB=$TAKEN_GIB
   step "lease $SB_BUILD_LEASE (sandbox:image, ${SB_BUILD_GIB} GiB)"
-  store_lock_acquire
   trap 'build_end' EXIT
   # A build of develop is a build of GitHub's develop; --ref builds what it names.
   [[ -n $named ]] || develop_current "$profile" "$sha" build "or name the revision with --ref"
@@ -1248,14 +1263,13 @@ cmd_run() {
   # a step runs the rig, else a unit's. A refusal stops the run before anything started.
   local class=sandbox:unit
   [[ $steps == *rig* || $steps == *script* ]] && class=sandbox:device
-  lease_take "$class" "run $repo ${sha:0:12}" || {
+  lease_and_store_lock "$class" "run $repo ${sha:0:12}" || {
     local rc=$?
     fail "run: no $class lease from the allocator: $TAKEN_PUBLIC"
     exit "$rc"
   }
   SB_LEASE=$TAKEN_LEASE SB_LEASE_GIB=$TAKEN_GIB
   step "lease $SB_LEASE ($class, ${SB_LEASE_GIB} GiB)"
-  store_lock_acquire
   clear_stale_runs
   mkdir -p -m 700 "$SB_RUN_DIR"
   mkdir -p -m 700 "$out"
@@ -1325,13 +1339,17 @@ pins_check() { # <profile>
     return 0
   }
   pm image exists "$image" || die "pins: no $profile image; run 'dev/sandbox build --profile $profile' first"
+  # The lock before the lease: an unbound lease is freed after the allocator's start
+  # deadline, sooner than a run lets go of the lock (lease_and_store_lock).
+  local held=$SB_LOCK_HELD lease bind name
+  store_lock_acquire
   helper_lease "pins $profile" 0.25 || {
     fail "pins: no lease for the pin check: $TAKEN_PUBLIC"
+    [[ -n $held ]] || store_lock_release
     return 1
   }
-  local held=$SB_LOCK_HELD lease=$HELPER_LEASE bind=$HELPER_BIND name
+  lease=$HELPER_LEASE bind=$HELPER_BIND
   name="sceny-sandbox-pins-$(new_id)"
-  store_lock_acquire
   {
     pm run --rm --name "$name" --pull never --network none --no-hosts --uidmap 0:1:65536 --gidmap 0:1:65536 --user 1000:1000 \
       --read-only --cap-drop all --security-opt no-new-privileges --security-opt label=disable \
