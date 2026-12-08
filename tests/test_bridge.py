@@ -1411,6 +1411,53 @@ class Screen(unittest.TestCase):
         for args, _ in runs:
             self.assertFalse(any(password in a for a in args), "the password is on no command line: %r" % args)
 
+    def pair_then_connect(self, taken_on):
+        """screen_pair with a device that drops the first `taken_on - 1`
+        connects in the TLS handshake (adb then does not list it), as a device
+        does before it trusts the key it was just paired with."""
+        saved = bridge.subprocess.run, bridge.screen_tools, bridge.mdns_services, bridge.adb, bridge.screen_record
+        name = "sceny-" + bridge.base64.b32encode(b"\x01" * 5).decode().lower().rstrip("=")
+        connects, held, events = [], [], []
+
+        def fake_adb(args, **kwargs):
+            if args[0] == "pair":
+                return 0, "Successfully paired to 192.168.1.20:37099 [guid=adb-0A1B2C3D-xYz]\n"
+            if args[0] == "connect":
+                connects.append(args[1])
+                if len(connects) >= taken_on:
+                    held.append(args[1])
+                return 0, "connected to %s\n" % args[1]
+            if args[0] == "devices":
+                return 0, "List of devices attached\n" + "".join("%s device\n" % s for s in held)
+            return 0, ""
+
+        bridge.subprocess.run = lambda *a, **k: subprocess.CompletedProcess(a, 0, "", "")
+        bridge.screen_tools = lambda: {"ok": True}
+        bridge.mdns_services = lambda: [{"name": name, "kind": "pairing", "host": "192.168.1.20", "port": 37099},
+                                        {"name": "adb-0A1B2C3D-xYz", "kind": "connect", "host": "192.168.1.20", "port": 41234}]
+        bridge.adb = fake_adb
+        bridge.screen_record = lambda *a, **k: {}
+        real_urandom = os.urandom
+        try:
+            bridge.os.urandom = lambda n: b"\x01" * n
+            code = bridge.screen_pair("p1", wait=30, sleep=lambda s: None, emit=events.append)
+        finally:
+            bridge.os.urandom = real_urandom
+            bridge.subprocess.run, bridge.screen_tools, bridge.mdns_services, bridge.adb, bridge.screen_record = saved
+        return code, [e["ev"] for e in events], connects
+
+    def test_a_connect_the_device_drops_after_pairing_is_made_again(self):
+        code, evs, connects = self.pair_then_connect(taken_on=2)
+        self.assertEqual(code, bridge.EXIT_OK)
+        self.assertEqual(evs[-2:], ["paired", "connected"])
+        self.assertEqual(connects, ["192.168.1.20:41234"] * 2)
+
+    def test_connected_only_when_adb_holds_the_device(self):
+        code, evs, connects = self.pair_then_connect(taken_on=10 ** 6)
+        self.assertEqual(code, bridge.EXIT_FAILED)
+        self.assertEqual(evs[-2:], ["paired", "error"], "never connected: never said so")
+        self.assertLessEqual(len(connects), bridge.CONNECT_WAIT_SEC, "the wait is bounded")
+
     def test_wifi_matches_by_address(self):
         devices = [{"serial": "192.168.1.30:5555", "state": "device", "usb": False, "model": ""},
                    {"serial": "192.168.1.20:37099", "state": "device", "usb": False, "model": ""}]

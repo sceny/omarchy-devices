@@ -18,6 +18,7 @@ GitHub release with these notes.
 - An app's package is read in bounded pieces within one budget per app, a package that claims to be huge is refused before it is read, and an app that cannot be read safely shows no icon and is not tried again (#469, #473).
 - Saving or opening a file from the device's storage reads only a regular file on that storage, and keeps its date (#318, #471).
 - Root steps start from `/usr/bin/pkexec` (#471).
+- Pairing the screen with a QR code connects even when the phone takes a few seconds to trust this computer: the connect is made again until adb holds the phone, and a pairing that never connects says so and offers to pair again instead of reading as done (#704).
 
 ## 0.8.5 — 2026-10-14
 
