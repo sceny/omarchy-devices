@@ -289,9 +289,9 @@ What leaves is read as a run's results are, and frames never leave as a video:
 a recording is PNG frames, each decoded again in the picture container, then
 assembled to WebM in a container that holds only those frames; the host keeps a
 file only if it starts as WebM, and refuses any other video or sound
-(`read_result.py`). A pull empties the session's output once every picture and
-recording came back; otherwise it exits 1 and keeps the output for the next pull
-(`SKIPPED.txt` says what did not come). `dev exec -- CMD`
+(`read_result.py`). A pull empties the session's output, unless a picture's or a
+recording's container got no memory lease: then it exits 1 and keeps the output for
+the next pull (`SKIPPED.txt` says what did not come). `dev exec -- CMD`
 runs a command in the session, as its unprivileged user.
 
 **A session stuck in stopping.** `dev stop` exits 1 when podman still lists

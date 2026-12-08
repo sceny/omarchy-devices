@@ -577,9 +577,10 @@ class DevStartLease(DevStartWait):
 
 
 class DevPullKeepsWhatDidNotComeBack(unittest.TestCase):
-    """`dev pull` empties the session's /out only once every picture came back. With two
-    sessions holding the shared cap the pictures' helper lease is refused: the pull exits
-    1, says so in SKIPPED.txt, and the next pull finds the pictures still there."""
+    """`dev pull` keeps the session's /out when a helper was refused its memory lease. With
+    two sessions holding the shared cap the pictures' or a recording's helper lease is
+    refused: the pull exits 1, says so in SKIPPED.txt, and the next pull finds them still
+    there. A picture that does not decode never will: it is listed, and /out is emptied."""
 
     HARNESS = r"""
 source "$SANDBOX" help >/dev/null
@@ -589,7 +590,12 @@ clear_stale_runs() { :; }
 dev_exec() { echo "exec $*" >>"$WORK/log"; }
 # The session's tar of /out: the one call dev_pull makes through env -i.
 env() { [[ "$*" == *" exec "*"tar -C /out -cf - ."* ]] && tar -C "$WORK/session-out" -cf - . && return; command env "$@"; }
-[[ $REENCODE == real ]] || reencode_pngs() { echo "reencode $*" >>"$WORK/log"; [[ $REENCODE == ok ]]; }
+# A stub's status is $REENCODE; with $REC it leaves a recording's re-encoded frames.
+[[ $REENCODE == real ]] || reencode_pngs() {
+  echo "reencode $*" >>"$WORK/log"
+  [[ -z $REC ]] || { mkdir -p "$3/rec/clip"; : >"$3/rec/clip/frame-00001.png"; }
+  return "$REENCODE"
+}
 DEV_NAME=sceny-sandbox-dev-0a1b2c3d DEV_PROFILE=devices
 dev_pull --out "$WORK/pulled"
 """
@@ -621,8 +627,8 @@ exit 75
     def tearDown(self):
         self.tmp.cleanup()
 
-    def pull(self, reencode):
-        env = {"SANDBOX_MACHINE_HOST": self.mh, "PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": self.work, "SANDBOX": SANDBOX,
+    def pull(self, reencode, rec=""):
+        env = {"REC": rec, "SANDBOX_MACHINE_HOST": self.mh, "PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": self.work, "SANDBOX": SANDBOX,
                "WORK": self.work, "SANDBOX_STATE": os.path.join(self.work, "state"), "REENCODE": reencode}
         os.makedirs(env["SANDBOX_STATE"], exist_ok=True)
         r = subprocess.run(["bash", "-c", self.HARNESS], capture_output=True, text=True, timeout=120, env=env)
@@ -639,14 +645,24 @@ exit 75
         with open(os.path.join(self.work, "mh")) as f:
             self.assertIn("--class sandbox:helper --workload pictures dev", f.read())
 
-    def test_pictures_not_all_read_back_keep_the_sessions_out(self):
-        r, log = self.pull("fails")
+    def test_a_refused_recording_lease_keeps_the_sessions_out(self):
+        r, log = self.pull("0", rec="1")
         self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertNotIn("clear", " ".join(log), "the session's /out was emptied")
+        with open(os.path.join(self.work, "pulled", "SKIPPED.txt")) as f:
+            self.assertIn("recording clip: not built (no memory lease)", f.read())
+        with open(os.path.join(self.work, "mh")) as f:
+            self.assertIn("--workload recording clip", f.read())
+
+    def test_a_picture_that_does_not_decode_still_empties_the_sessions_out(self):
+        # Pulling again would fail the same way and keep /out full for the session's life.
+        r, log = self.pull("1")
+        self.assertEqual(r.returncode, 0, r.stderr)
         self.assertTrue(any(line.startswith("reencode dev ") for line in log), log)
-        self.assertNotIn("clear", " ".join(log))
+        self.assertIn("exec sceny-sandbox-dev-0a1b2c3d 60 /opt/devside.sh clear", log)
 
     def test_everything_back_empties_the_sessions_out(self):
-        r, log = self.pull("ok")
+        r, log = self.pull("0")
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("exec sceny-sandbox-dev-0a1b2c3d 60 /opt/devside.sh clear", log)
         self.assertIn("the session's /out is empty again", r.stderr)
