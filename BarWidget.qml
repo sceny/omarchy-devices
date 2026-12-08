@@ -300,27 +300,13 @@ BarWidget {
           text: " "
         }
 
-        Rectangle {
-          visible: chip.modelData.bubble > 0
+        CountBubble {
+          count: chip.modelData.bubble
+          fontFamily: button.fontFamily
           readonly property real glyphLeft: partsRow.x
           height: Math.max(9, Math.round(button.fontSize * 0.72))
-          width: Math.max(height, bubbleText.implicitWidth + 4)
-          radius: height / 2
           x: glyphLeft + glyphMetrics.advanceWidth - width * 0.55
           y: button.height / 2 - glyphMetrics.height / 2 - height * 0.2
-          // Red with a white count, like a phone's badge; no outline.
-          color: Color.urgent
-
-          Text {
-            id: bubbleText
-            textFormat: Text.PlainText
-            anchors.centerIn: parent
-            text: chip.modelData.bubble > 9 ? "9+" : String(chip.modelData.bubble)
-            color: "white"
-            font.family: button.fontFamily
-            font.pixelSize: Math.max(6, parent.height * 0.72)
-            font.bold: true
-          }
         }
 
         // A device asking to pair: an accent dot at the first chip's lower

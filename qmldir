@@ -4,6 +4,7 @@ AppsView 1.0 AppsView.qml
 AppTile 1.0 AppTile.qml
 ContactsService 1.0 ContactsService.qml
 ContactsView 1.0 ContactsView.qml
+CountBubble 1.0 CountBubble.qml
 CursorGlide 1.0 CursorGlide.qml
 CursorStop 1.0 CursorStop.qml
 FoldBody 1.0 FoldBody.qml

@@ -143,7 +143,7 @@ only where its row says.
 
 | Signal | Chip / resting glyph | Tab | Gear | Card over the panel | Panel closed |
 |---|---|---|---|---|---|
-| New notifications | Bubble with the count | Count | · | · | Bubble on the chip |
+| New notifications | Bubble with the count | Bubble with the count, on its icon | · | · | Bubble on the chip |
 | Unread text messages | Count, if the device's indicators include it | Count, added to the tab's | · | · | As the chip |
 | Ringing call | The ringing device always has a chip while it rings, whatever its choice, glowing on the ring beat | Glows | · | Call card | KDE Connect's own notification + the glow |
 | Missed call | Missed-call mark | Missed-call mark | · | Call card until closed | Mark on the chip |
