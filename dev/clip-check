@@ -122,6 +122,8 @@ echo "== setup"
 SHELL_PID=$("${R[@]}" status 2>&1 | awk '$1 == "shell" { print $3 }')
 [ -n "$SHELL_PID" ] || { echo "no shell in rig $RIG" >&2; exit 2; }
 "${R[@]}" ipc demo "" >/dev/null
+# The demo ends with the check: a panel left in it writes nothing to shell.json.
+trap 'rm -f "$LOG"; "${R[@]}" ipc live >/dev/null 2>&1' EXIT
 "${R[@]}" ipc open >/dev/null
 "${R[@]}" ipc messages >/dev/null
 sleep 1.5

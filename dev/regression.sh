@@ -134,11 +134,18 @@ settings_persist() {
         { echo "the fold did not survive the restart in the viewed device's entry"; return 1; }
 }
 
+# clip-check drives the demo's conversations, and a panel in the demo writes
+# nothing to shell.json: the rows after it fold through the live panel, so the
+# demo ends here whatever the candidate's clip-check leaves.
 clip_check() {
-    local id
+    local id rc=0
     id=$(dev/rig ps --json | jq -r '.rigs[0].id') || return 1
     [[ -n $id && $id != null ]] || { echo "no rig id"; return 1; }
-    dev/clip-check --rig "$id"
+    dev/clip-check --rig "$id" || rc=$?
+    if candidate_has_ipc live; then
+        dev/rig ipc live || { echo "the panel did not leave the demo"; return 1; }
+    fi
+    return "$rc"
 }
 
 # The packages' versions as pacman names them, which dev/regression sets beside

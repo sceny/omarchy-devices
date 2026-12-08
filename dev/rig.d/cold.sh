@@ -57,6 +57,9 @@ rig_cold_end() {
   "${RIG_IN_NS[@]}" umount /etc/ufw/user.rules ||
     rig_die "cold end: could not unbind the private firewall rules; the rig stays cold"
   rig_ok "ufw's rules are the rig's own again"
+  "${RIG_IN_NS[@]}" umount /usr/bin/pkexec ||
+    rig_die "cold end: could not unbind the pkexec stub; the rig stays cold"
+  rig_ok "pkexec is the rig's own again"
   rig_state_set cold_path ""
   # Kept for the run's record; a new `begin` starts from an empty directory.
   [[ -d $dir ]] && mv "$dir" "$dir-ended-$(date -u +%Y%m%d-%H%M%S)"
@@ -90,9 +93,16 @@ cmd_cold() {
       --log "$dir/cold.log" --rules "$dir/user.rules" --packages "$RIG_COLD_PACKAGES") ||
       rig_die "cold: could not build the cold PATH"
     rig_ok "cold PATH built ($dir): the plugin's packages are not on it"
+    "${RIG_IN_NS[@]}" test -e /usr/bin/pkexec ||
+      rig_die "cold: no /usr/bin/pkexec in the rig for the stub to stand in for"
     "${RIG_IN_NS[@]}" mount --bind "$dir/user.rules" /etc/ufw/user.rules ||
       rig_die "cold: could not bind the private firewall rules"
     rig_ok "ufw's rules are a private copy with none of KDE Connect's"
+    # The bridge runs root's plan through /usr/bin/pkexec by its full path
+    # (as_root), never through PATH: the stub stands in at that path.
+    "${RIG_IN_NS[@]}" mount --bind "$dir/stubs/pkexec" /usr/bin/pkexec ||
+      rig_die "cold: could not bind the pkexec stub"
+    rig_ok "pkexec is the recording stub"
     RIG_KDCD_PID=$(rig_state_get kdeconnectd_pid 2>/dev/null || echo "")
     rig_stop_pid "kdeconnectd" "$RIG_KDCD_PID" 10
     # Also one the rig never recorded (the plugin's, from a cold run before):
