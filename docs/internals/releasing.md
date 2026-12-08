@@ -727,7 +727,10 @@ rule for every release closing, not for one version.
 - **The owner's machine runs the SHA.** Before the request, its plugin folder
   is at the SHA, the shell is restarted and `dev/loaded-code` exits 0. The
   request names the SHA and these results. Plugin DevOps does this, never a
-  command the owner pastes and runs.
+  command the owner pastes and runs. This is the release pin, the one exception
+  to *Workflow* in `AGENTS.md`: the folder is `~/.config/omarchy/plugins/sceny.devices`,
+  detached at the SHA; the shell restarts with `omarchy-restart-shell` only while
+  the session is unlocked; nothing else on the owner's machine is touched.
 - **A back date.** The folder stays on the candidate only while the request
   is open, and never past the back date the request names: 3 days after the
   request unless the release task sets another. The request says the folder
@@ -735,7 +738,8 @@ rule for every release closing, not for one version.
   skips it and the owner sees none of `develop`'s changes.
 - **Back to `develop`** (R8) on the first of: the go, a no, the back date,
   or the owner asking for `develop`'s changes. Plugin DevOps does it the same
-  way: folder, restart, `dev/loaded-code`. Back on `develop` before the
+  way, with the same release pin: folder (back on `develop`), restart,
+  `dev/loaded-code`. Back on `develop` before the
   go, the request is void and a new one waits for the folder on the
   candidate again.
 - **Once, with every item.** The request holds the regression record, the

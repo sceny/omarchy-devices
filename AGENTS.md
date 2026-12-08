@@ -753,8 +753,14 @@ one only with the owner.
   install). `dev/rig` is not run on the host: the sandbox runs it
   (`docs/internals/development.md`). The owner's shell, Hyprland,
   `~/.config`, KDE Connect daemon, adb server and phone are never driven,
-  restarted or written to by an agent; the owner looks at screenshots and
-  recordings, never at a live rig. A session is always stopped
+  restarted or written to by an agent, except the release pin: on a release
+  chain's R5 and R8 task, Plugin DevOps moves the plugin folder
+  `~/.config/omarchy/plugins/sceny.devices` to the candidate SHA (detached) or
+  back to `develop`, restarts the shell with `omarchy-restart-shell` while the
+  session is unlocked, and runs `dev/loaded-code` on it
+  (`docs/internals/releasing.md`, *The owner's request*). Nothing else on the
+  owner's machine is touched: no test and no IPC call. The owner looks at
+  screenshots and recordings, never at a live rig. A session is always stopped
   (`dev/sandbox dev --session <id> stop`, then `dev/sandbox verify-clean`),
   and nothing is ever killed by process name.
 - **Every change goes into `develop` through a pull request:** a
