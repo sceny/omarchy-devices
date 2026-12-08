@@ -68,7 +68,6 @@ SHELL_ALLOWED = {
     ('dev/sandbox.d/hostile.sh', 'dev_exec "$DEV_NAME" 30 bash -c \'! command -v adb && ! test -e /opt/android-sdk && ! command -v scrcpy && ! command -v kdeconnect-cli\' >/dev/null 2>&1'): 'a literal check run inside the hostile-input sandbox, no value in it',
     ('dev/sandbox.d/hostile.sh', 'dev_exec "$DEV_NAME" 30 bash -c \'test -z "$(ls -A /out)"\' >/dev/null 2>&1'): 'a literal check run inside the hostile-input sandbox, no value in it',
     ('dev/sandbox.d/inside.sh', "unit-model) unit unit-model bash -c 'node --test tests/*.test.js' || status=$? ;;"): 'a literal test command run inside the sandbox, no value in it',
-    ('dev/sandbox.d/inside.sh', "unit-bridge) unit unit-bridge bash -c 'python3 -m unittest discover -s tests -v' || status=$? ;;"): 'a literal test command run inside the sandbox, no value in it',
     ('dev/sandbox.d/inside.sh', 'unit qml-parse bash -c \'fmt=/usr/lib/qt6/bin/qmlformat; for f in *.qml; do "$fmt" "$f" >/dev/null || { echo "$f does not parse"; exit 1; }; done\' || status=$?'): 'a literal test command run inside the sandbox, no value in it',
 }
 

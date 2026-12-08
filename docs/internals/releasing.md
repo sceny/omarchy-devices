@@ -558,14 +558,21 @@ script installs that release and upgrades it to the candidate; the record names
 the commit, and an *Upgrade base* row fails a run that did not have it.
 `--base SHA` names another commit.
 
-An urgent fix's candidate (the head of `fix-X.Y.Z`, based on `main`) has no
-`dev/`. For this plugin, with `--harness develop`, the command then reads
+For this plugin, with `--harness develop` (the default), the command reads
 `dev/regression.json` and `dev/regression.sh` from its own checkout
-(`develop`'s), and the record's *Configuration* line names that commit; the
-candidate's SHA stays the one under test. A candidate with a `dev/` but no
-`dev/regression.json`, another plugin's candidate without `dev/`, or
-`--harness pr` stops with an error. A row of `develop`'s script that checks
-code the candidate does not have is a fail in the record, never left out.
+(`develop`'s), as the sandbox runs `develop`'s `dev/`: a candidate cut before
+a check was added is judged by it, and an urgent fix's candidate (the head of
+`fix-X.Y.Z`, based on `main`, with no `dev/`) runs at all. The record's
+*Configuration* line names that commit; the candidate's SHA stays the one under
+test. Another plugin's candidate is read with its own `dev/regression.json`;
+one without `dev/`, or this plugin's with no `dev/` under `--harness pr`, stops
+with an error. A row of `develop`'s script that checks code the candidate does
+not have is a fail in the record, never left out.
+
+`develop`'s `dev/` comes with its own tests: the sandbox's image carries the
+files `dev/sandbox.d/harness-tests` lists, from the commit its `dev/` came
+from, and the `unit-bridge` step runs those in place of the candidate's
+copies, which test the `dev/` the candidate was cut with.
 
 It runs `dev/sandbox run` with the configured steps (here the tests, `dev/rig ci`
 and `dev/regression.sh`), and writes `regression-record.md` from what they
@@ -630,8 +637,11 @@ it or waived it, and the go waits for it.
 Both start from the tag that is live now (`git tag`, the latest `vX.Y.Z` on
 `main`). Plugin DevOps runs them in the sandbox and Panel QA passes them: the
 cold install in `dev/sandbox run` on the candidate's SHA (`--steps script`), the
-upgrade in a `dev/sandbox dev` session, which holds the live tag beside the
-candidate's tree (`dev sync --tree DIR --as live`,
+upgrade in the same run: `dev/regression.json` names `"upgrade_from":
+"live-tag"`, so `dev/regression.sh` finds the live tag in `$SANDBOX_BASE`,
+installs it (`dev/rig sync --tree`) and upgrades it to the candidate
+(`dev/rig upgrade`). To debug it by hand, a `dev/sandbox dev` session holds the
+live tag beside the candidate's tree (`dev sync --tree DIR --as live`,
 `docs/internals/development.md`).
 
 **Cold install.** A sandbox rig with none of the plugin's dependencies: the first-run

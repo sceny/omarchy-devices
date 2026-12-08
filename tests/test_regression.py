@@ -78,7 +78,7 @@ class RegressionTest(unittest.TestCase):
     def run_regression(self, *extra, sha=None):
         return subprocess.run(
             ["python3", str(REGRESSION), sha or self.sha, "--from-output", str(self.output),
-             "--out", str(self.out), "--owner-issues", str(self.issues), *extra],
+             "--out", str(self.out), "--owner-issues", str(self.issues), "--harness", "pr", *extra],
             cwd=self.repo, capture_output=True, text=True,
         )
 
@@ -119,7 +119,7 @@ class RegressionTest(unittest.TestCase):
             FEATURES_HEADER + "Planted\trule\thow\tpass\tplanted-features.tsv\n")
         done = subprocess.run(
             ["python3", str(harness / "regression"), self.sha, "--from-output", str(self.output),
-             "--out", str(self.out), "--owner-issues", str(self.issues)],
+             "--out", str(self.out), "--owner-issues", str(self.issues), "--harness", "pr"],
             cwd=self.repo, capture_output=True, text=True,
         )
         self.assertEqual(done.returncode, 1, done.stderr)
@@ -187,9 +187,11 @@ class RegressionTest(unittest.TestCase):
         git(self.repo, "commit", "-q", "-m", "a main-based candidate has no dev/")
         return git(self.repo, "rev-parse", "HEAD")
 
-    def test_a_candidate_without_dev_is_read_with_the_harness_config(self):
-        sha = self.drop_dev()
-        done = self.run_regression(sha=sha)
+    def assert_harness_config(self, sha):
+        summary = json.loads((self.output / "summary.json").read_text())
+        summary["base"] = "b" * 40
+        (self.output / "summary.json").write_text(json.dumps(summary))
+        done = self.run_regression("--harness", "develop", sha=sha)
         self.assertEqual(done.returncode, 2, done.stderr)
         # The harness is this tree: a checkout names its commit, a tree without
         # .git (the sandbox's copy) cannot.
@@ -198,9 +200,33 @@ class RegressionTest(unittest.TestCase):
         at = (f"[{harness[:7]}](https://github.com/sceny/omarchy-devices/commit/{harness})"
               if head.returncode == 0 else "its commit unknown")
         self.assertIn(f"- Configuration: `dev/regression.json` and `dev/regression.sh` from the harness, "
-                      f"{at}: the candidate has no `dev/`", self.record())
+                      f"{at}: the checks are develop's, as the sandbox's `dev/`", self.record())
         owner_only = json.loads((ROOT / "dev" / "regression.json").read_text())["owner_only"]
         self.assertIn(f"| {owner_only[0]['what']} |", self.record())
+        self.assertNotIn("| Bluetooth audio | No Bluetooth stack |", self.record())
+
+    def test_a_candidate_without_dev_is_read_with_the_harness_config(self):
+        self.assert_harness_config(self.drop_dev())
+
+    def test_a_candidate_with_dev_on_develops_harness_is_read_with_the_harness_config(self):
+        # A candidate cut before a check was added is judged by it all the same.
+        self.assert_harness_config(self.sha)
+
+    def test_the_harness_config_upgrades_from_the_live_tag(self):
+        config = json.loads((ROOT / "dev" / "regression.json").read_text())
+        self.assertEqual(config.get("upgrade_from"), "live-tag")
+
+    def test_the_script_measures_the_upgrade_when_the_run_has_the_live_tag(self):
+        text = (ROOT / "dev" / "regression.sh").read_text()
+        measured, unmeasured = text.split("if [[ -n ${SANDBOX_BASE:-} ]]; then\n")[1].split("\nelse\n", 1)
+        for row in ("Upgrade from the live tag", "Firewall rules across the upgrade"):
+            with self.subTest(row=row):
+                self.assertIn(f'measured "{row}"', measured)
+                self.assertIn(f'not_yet "{row}"', unmeasured.split("\nfi\n")[0])
+        body = text.split("upgrade_from_live_tag() {")[1].split("\n}\n")[0]
+        self.assertLess(body.index('dev/rig sync --tree "$SANDBOX_BASE"'), body.index("dev/rig upgrade"))
+        rig = (ROOT / "dev" / "rig").read_text()
+        self.assertIn("rig_tree_option sync", rig.split("cmd_sync() {")[1].split("\n}\n")[0])
 
     def test_a_candidate_with_dev_names_its_own_config(self):
         self.run_regression()

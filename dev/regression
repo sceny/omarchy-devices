@@ -10,12 +10,13 @@ whether the marketplace check runs, the rows only its owner can judge and,
 with "upgrade_from": "live-tag", that the script also gets the commit of the
 latest release (`dev/sandbox run --base`) to install and upgrade from. --base
 names that commit instead of asking GitHub.
-The configuration and the script are read from the candidate itself. This
-harness is shared: each plugin runs the same code with its own configuration.
-A candidate with no dev/ at all (an urgent fix's, based on main) of this
-harness's own plugin, run with --harness develop, is read with the harness's
-own dev/regression.json and checks script instead, and the record names that
-source and its commit.
+This harness is shared: each plugin runs the same code with its own
+configuration, read from the candidate itself. This harness's own plugin, run
+with --harness develop (the default), is read with the harness's own
+dev/regression.json and checks script instead, as the sandbox runs develop's
+dev/: a candidate cut before a check was added (or one with no dev/ at all, an
+urgent fix's, based on main) is judged by develop's checks, and the record
+names that source and its commit.
 
 The record (regression-record.md) is built only from what the run measured:
 the sandbox's summary.json, the rig's summary.txt, the script's features.tsv
@@ -106,14 +107,16 @@ def harness_commit():
 
 
 def config_source(repo, sha, harness):
-    """Where the configuration and the script come from: the candidate's own dev/, or,
-    for this plugin's candidate with no dev/ at all run on develop's harness, the harness's."""
+    """Where the configuration and the script come from. This plugin's candidate on
+    develop's harness: the harness's, as the sandbox's dev/ is develop's, so a candidate
+    neither loosens the checks nor misses one added since it was cut. Otherwise the
+    candidate's own dev/."""
+    if repo == DEFAULT_REPO and harness == "develop":
+        return harness_commit()
     if candidate_file(repo, sha, "dev") is not None:
         return None
-    if repo != DEFAULT_REPO or harness != "develop":
-        fail(f"{repo} at {sha[:12]} has no dev/, and only {DEFAULT_REPO} with --harness develop "
-             "reads the harness's own configuration")
-    return harness_commit()
+    fail(f"{repo} at {sha[:12]} has no dev/, and only {DEFAULT_REPO} with --harness develop "
+         "reads the harness's own configuration")
 
 
 def read_file(repo, sha, path, source):
@@ -331,7 +334,7 @@ def render(repo, sha, tree, when, summary, rows, owner, code, base_label="", sou
         at = ("its commit unknown" if source == "unknown"
               else f"[{source[:7]}](https://github.com/{DEFAULT_REPO}/commit/{source})")
         lines.append(f"- Configuration: `{CONFIG}` and `{script}` from the harness, {at}: "
-                     "the candidate has no `dev/`")
+                     "the checks are develop's, as the sandbox's `dev/`")
     base = (summary or {}).get("base")
     if base:
         lines.append(f"- Upgrade from: {base_label + ' ' if base_label else ''}"

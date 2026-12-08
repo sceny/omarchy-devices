@@ -365,7 +365,7 @@ KDE Connect daemon, adb server and phone are never touched. The owner looks at
 screenshots and recordings (`dev shot`, `dev record`, `dev pull`).
 
 ```bash
-dev/rig sync                # install the working tree as the plugin
+dev/rig sync [--tree DIR]   # install the working tree (or DIR) as the plugin
 dev/rig upgrade             # upgrade it to the working tree as `omarchy plugin update` does (shell.json kept)
 dev/rig ipc status          # the panel's IPC, as in the next section
 dev/rig screenshot x.png    # the nested shell, hidden or not
