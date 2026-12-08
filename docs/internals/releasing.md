@@ -451,6 +451,11 @@ finding blocks the pull request.
   title is taller than `FoldToggle.headerHeight`. Each fails naming file:line.
   Tests: `tests/test_panel_rules.py` (`NothingScriptedFocusesAField`,
   `ShippedQml`, `PlantedCases`).
+- When a PR changes `.github/workflows/` or `dev/counting-review-check`, read
+  whether it changes what judges it: the check's steps, its trigger, or the
+  rule that reads a review.
+  manual: whether an edited workflow weakens the gate it runs is a judgement on
+  the diff; a script cannot tell a harmless edit from a weakened one.
 
 Each line ends with the tests that fail the build for it (`Tests:` and the
 files, with the classes in brackets), or with `manual:` and one line on why a
