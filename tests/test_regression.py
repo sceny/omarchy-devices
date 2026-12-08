@@ -1,12 +1,9 @@
-import http.server
 import json
 import os
 import re
 import shutil
-import socket
 import subprocess
 import tempfile
-import threading
 import unittest
 from pathlib import Path
 
@@ -281,70 +278,38 @@ class RegressionTest(unittest.TestCase):
         self.assertIn("[#7 Check the bar](https://github.com/sceny/omarchy-devices/issues/7)", self.record())
         self.assertIn("| Bluetooth audio | No Bluetooth stack | Checks it on a phone |", self.record())
 
-    def run_without_gh_login(self, api_url):
-        """The regression with a gh that has no login, and GitHub's API at api_url."""
+    def run_with_gh(self, script, *extra):
+        """The regression with gh replaced by script, reading the owner issues itself."""
         bin_dir = self.tmp / "bin"
         bin_dir.mkdir(exist_ok=True)
-        (bin_dir / "gh").write_text(
-            "#!/bin/sh\necho 'To get started with GitHub CLI, please run:  gh auth login' >&2\nexit 4\n")
+        (bin_dir / "gh").write_text(f"#!/bin/sh\necho \"$*\" >> {self.tmp / 'gh-calls'}\n{script}")
         (bin_dir / "gh").chmod(0o755)
-        env = {key: value for key, value in os.environ.items() if not key.lower().endswith("_proxy")}
-        env.update(PATH=f"{bin_dir}:{os.environ['PATH']}", GITHUB_API_URL=api_url, NO_PROXY="*")
+        env = dict(os.environ, PATH=f"{bin_dir}:{os.environ['PATH']}")
         return subprocess.run(
-            ["python3", str(REGRESSION), self.sha, "--from-output", str(self.output), "--out", str(self.out),
-             "--harness", "pr"],
+            ["python3", str(REGRESSION), self.sha, "--out", str(self.out), "--harness", "pr", *extra],
             cwd=self.repo, capture_output=True, text=True, env=env,
         )
 
-    def test_owner_issues_are_read_without_a_gh_login(self):
+    def test_owner_issues_are_read_through_gh_and_kept_with_the_record(self):
         self.write_features([("Panel answers over IPC", "answers", "dev/rig ipc status", "pass", "ipc-status.log")])
-        asked = []
-        listed = [
-            {"number": 7, "title": "Check the bar", "html_url": "https://github.com/sceny/omarchy-devices/issues/7"},
-            {"number": 8, "title": "A pull request", "html_url": "https://github.com/sceny/omarchy-devices/pull/8",
-             "pull_request": {}},
-        ]
-
-        class Issues(http.server.BaseHTTPRequestHandler):
-            def do_GET(self):
-                asked.append((self.path, self.headers.get("Authorization")))
-                body = json.dumps(listed).encode()
-                self.send_response(200)
-                self.send_header("Content-Type", "application/json")
-                self.end_headers()
-                self.wfile.write(body)
-
-            def log_message(self, *args):
-                pass
-
-        server = http.server.HTTPServer(("127.0.0.1", 0), Issues)
-        threading.Thread(target=server.serve_forever, daemon=True).start()
-        try:
-            done = self.run_without_gh_login(f"http://127.0.0.1:{server.server_port}")
-        finally:
-            server.shutdown()
-        self.assertEqual(done.returncode, 0, done.stderr + self.record())
-        self.assertNotIn("Owner setup issues", self.record())
+        listed = [{"number": 7, "title": "Check the bar", "url": "https://github.com/sceny/omarchy-devices/issues/7"}]
+        done = self.run_with_gh(f"echo '{json.dumps(listed)}'\n", "--from-output", str(self.output))
+        self.assertEqual(done.returncode, 0, done.stderr)
         self.assertIn("[#7 Check the bar](https://github.com/sceny/omarchy-devices/issues/7)", self.record())
-        self.assertNotIn("A pull request", self.record())
-        self.assertEqual(len(asked), 1)
-        path, authorization = asked[0]
-        self.assertTrue(path.startswith("/repos/sceny/omarchy-devices/issues?"), path)
-        self.assertIn("labels=needs-owner-setup", path)
-        self.assertIn("state=open", path)
-        self.assertIsNone(authorization)
+        self.assertNotIn("Owner setup issues", self.record())
+        self.assertEqual(json.loads((self.out / "owner-issues.json").read_text()), listed)
+        calls = (self.tmp / "gh-calls").read_text()
+        self.assertIn("issue list --repo sceny/omarchy-devices --label needs-owner-setup --state open", calls)
 
-    def test_owner_issues_that_cannot_be_read_anywhere_fail_the_row(self):
-        self.write_features([("Panel answers over IPC", "answers", "dev/rig ipc status", "pass", "ipc-status.log")])
-        with socket.socket() as unused:
-            unused.bind(("127.0.0.1", 0))
-            port = unused.getsockname()[1]
-        done = self.run_without_gh_login(f"http://127.0.0.1:{port}")
+    def test_a_gh_without_login_stops_the_run_before_the_sandbox(self):
+        done = self.run_with_gh(
+            "echo 'To get started with GitHub CLI, please run:  gh auth login' >&2\nexit 4\n")
         self.assertEqual(done.returncode, 1, done.stderr)
-        row = next(line for line in self.record().splitlines() if line.startswith("| Owner setup issues |"))
-        self.assertIn("| fail |", row)
-        self.assertIn("gh auth login", row)
-        self.assertIn("GitHub's API without a token", row)
+        self.assertIn("cannot list the needs-owner-setup issues", done.stderr)
+        self.assertIn("gh auth login", done.stderr)
+        self.assertIn("--owner-issues FILE", done.stderr)
+        self.assertNotIn("sandbox run", done.stderr)
+        self.assertFalse((self.out / "regression-record.md").exists())
 
     def use_upgrade_config(self):
         config = dict(CONFIG, upgrade_from="live-tag")
