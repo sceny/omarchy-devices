@@ -33,6 +33,11 @@ _loader.exec_module(ptc)
 RULES = ptc.load_rules()
 ENV, OPEN, UNLINKED = (RULES[k]["check"] for k in ("environment", "open_item", "unlinked_reference"))
 
+# A develop-harness run on a commit without this file runs it for dev/ only;
+# what reads the commit's own files is its own CI's (dev/sandbox.d/inside.sh).
+OWN_FILES = unittest.skipIf("tests/" + os.path.basename(__file__) in os.environ.get("SANDBOX_HARNESS_ADDED", "").split(),
+                            "the commit's own files, read by its own CI")
+
 
 def problems(text, files=()):
     """[(check, rule id)] of one text."""
@@ -846,6 +851,7 @@ def checks_of(doc):
 
 
 class Standing(unittest.TestCase):
+    @OWN_FILES
     def test_the_standing_texts_pass(self):
         found = ptc.check_standing(RULES)
         self.assertEqual(found, [], "\n".join("%s %s %s" % (w, r, m) for w, _, r, m in found))
@@ -891,6 +897,7 @@ class PublicFiles(unittest.TestCase):
     def test_a_released_entry_may_name_the_rig_and_the_emulator(self):
         self.assertEqual(self.check_release_notes("- A hidden test rig (`dev/rig`) with a small Android emulator.\n"), [])
 
+    @OWN_FILES
     def test_the_release_notes_pass(self):
         self.assertEqual(ptc.check_public_files(RULES), [])
 
@@ -1031,6 +1038,7 @@ class Rules(unittest.TestCase):
         re.compile(RULES["open_item"]["reference"])
 
 
+@OWN_FILES
 class Workflow(unittest.TestCase):
     PATH = os.path.join(ROOT, ".github", "workflows", "public-text.yml")
 

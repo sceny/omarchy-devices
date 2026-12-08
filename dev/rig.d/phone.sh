@@ -668,7 +668,7 @@ rig_phone_host_unchanged() {
   local before=$1 now diff_out
   [[ -f $before ]] || return 2
   now=$(rig_host_phone_pids)
-  diff_out=$(diff <(cat "$before") <(printf '%s\n' "$now") | grep '^[<>]' || true)
+  diff_out=$(rig_lines_differ "$before" <(printf '%s\n' "$now"))
   [[ -z $diff_out ]] && return 0
   printf '%s\n' "$diff_out"
   return 1

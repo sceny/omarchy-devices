@@ -177,6 +177,17 @@ header_shots() {
 # installed fresh, a setting changed through it, then `omarchy plugin update`
 # to the candidate. Its shell.json entry and the firewall rules are read before
 # and after; the candidate must answer, run its own files and read the setting.
+# The sandbox's image has coreutils and no diffutils: no cmp, no diff.
+same_file() { [[ $(sha256sum <"$1") == "$(sha256sum <"$2")" ]]; }
+
+# lines_differ <before> <after>: the lines only before ("< ") and only after ("> ").
+lines_differ() {
+    local before after
+    before=$(sort "$1") after=$(sort "$2")
+    comm -23 <(printf '%s\n' "$before") <(printf '%s\n' "$after") | sed '/^$/d; s/^/< /'
+    comm -13 <(printf '%s\n' "$before") <(printf '%s\n' "$after") | sed '/^$/d; s/^/> /'
+}
+
 upgrade_from_live_tag() {
     local sj toggled kept again
     sj=$(shell_json) || return 1
@@ -195,8 +206,8 @@ upgrade_from_live_tag() {
     dev/rig upgrade || return 1
     in_rig cat "$sj" > "$OUT_DIR/upgrade-shell-after.json" || return 1
     in_rig sha256sum /etc/ufw/user.rules > "$OUT_DIR/ufw-after.txt" || return 1
-    cmp -s "$OUT_DIR/upgrade-shell-before.json" "$OUT_DIR/upgrade-shell-after.json" ||
-        { echo "the upgrade changed shell.json with no change made"; diff "$OUT_DIR/upgrade-shell-before.json" "$OUT_DIR/upgrade-shell-after.json"; return 1; }
+    same_file "$OUT_DIR/upgrade-shell-before.json" "$OUT_DIR/upgrade-shell-after.json" ||
+        { echo "the upgrade changed shell.json with no change made"; lines_differ "$OUT_DIR/upgrade-shell-before.json" "$OUT_DIR/upgrade-shell-after.json"; return 1; }
     echo "shell.json unchanged by the upgrade"
     dev/rig ipc status >/dev/null || { echo "the panel does not answer after the upgrade"; return 1; }
     loaded_code || { echo "the shell does not run the candidate's files after the upgrade"; return 1; }
@@ -212,7 +223,7 @@ firewall_kept() {
     [[ -s $OUT_DIR/ufw-before.txt && -s $OUT_DIR/ufw-after.txt ]] ||
         { echo "the upgrade did not run to the end"; return 1; }
     cat "$OUT_DIR/ufw-before.txt" "$OUT_DIR/ufw-after.txt"
-    cmp -s "$OUT_DIR/ufw-before.txt" "$OUT_DIR/ufw-after.txt"
+    same_file "$OUT_DIR/ufw-before.txt" "$OUT_DIR/ufw-after.txt"
 }
 
 cold_first_run() {

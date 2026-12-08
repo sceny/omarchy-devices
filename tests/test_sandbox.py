@@ -28,6 +28,7 @@ import signal
 import stat
 import struct
 import subprocess
+import sys
 import tarfile
 import tempfile
 import time
@@ -830,6 +831,56 @@ class HarnessTestsGoWithTheHarness(unittest.TestCase):
         self.assertIn('done <"$HARNESS_DEV/sandbox.d/harness-tests"', fn)
         body = self.inside[self.inside.index("unit-bridge)\n"):]
         self.assertLess(body.index("harness_tests ||"), body.index("python3 -m unittest"))
+
+    def test_a_harness_test_the_commit_lacks_reads_none_of_its_own_files(self):
+        # R3 on a main-based 0.8.6: develop's copies read its release.yml, its
+        # AGENTS.md and a public-text.yml it never had.
+        fn = self.inside.split("harness_tests() {")[1].split("\n}\n")[0]
+        self.assertIn('[[ -f $SRC/$path ]] || added+=("$path")', fn)
+        self.assertLess(fn.index("added+="), fn.index('rm -f "$SRC/$path"'))
+        self.assertIn('export SANDBOX_HARNESS_ADDED="${added[*]}"', fn)
+        own = re.compile(r'"\.github"|check_standing\(RULES\)|check_public_files\(RULES\)|^import test_workflows', re.M)
+        for path in self.listed:
+            with open(os.path.join(ROOT, path)) as f:
+                text = f.read()
+            if own.search(text):
+                with self.subTest(path=path):
+                    self.assertIn('os.environ.get("SANDBOX_HARNESS_ADDED", "")', text)
+                    self.assertNotRegex(text, r"(?m)^import test_workflows", "the commit may have no tests/test_workflows.py")
+
+    def test_skipped_on_a_commit_that_lacks_it_and_run_on_one_that_has_it(self):
+        for added, skipped in (("tests/test_public_text.py", True), ("tests/test_rig.py", False), ("", False)):
+            with self.subTest(added=added):
+                done = subprocess.run([sys.executable, "-m", "unittest", "-v", "test_public_text.Workflow", "test_public_text.Standing"],
+                                      cwd=os.path.join(ROOT, "tests"), capture_output=True, text=True, timeout=120,
+                                      env=dict(os.environ, SANDBOX_HARNESS_ADDED=added))
+                # Run, they judge this tree's own files, so only a skip must pass here.
+                if skipped:
+                    self.assertEqual(done.returncode, 0, done.stderr)
+                self.assertEqual("the commit's own files, read by its own CI" in done.stderr, skipped, done.stderr[-2000:])
+
+
+class ImageTools(unittest.TestCase):
+    """The scripts that run inside the sandbox call only what its image has: it
+    has coreutils and no diffutils (R3 on 0.8.6: `cmp: command not found`
+    failed the upgrade row, and a missing diff read as no difference)."""
+
+    MISSING = ("cmp", "diff", "diff3", "sdiff")
+
+    def test_no_script_run_in_the_sandbox_calls_a_tool_the_image_lacks(self):
+        with open(CONTAINERFILE) as f:
+            self.assertNotIn("diffutils", f.read(), "the image has diffutils now: drop this test")
+        call = re.compile(r"(?:^|[;&|({`]|\$\(|\s)(%s)(?:\s|$)" % "|".join(self.MISSING))
+        paths = ["dev/regression.sh", "dev/rig"] + sorted(
+            os.path.relpath(p, ROOT) for p in glob.glob(os.path.join(ROOT, "dev", "rig.d", "*.sh")) + glob.glob(os.path.join(ROOT, "dev", "sandbox.d", "*.sh")))
+        for path in paths:
+            with open(os.path.join(ROOT, path)) as f:
+                for number, line in enumerate(f, 1):
+                    code = line.split(" #")[0]
+                    if code.lstrip().startswith("#") or re.search(r"\bgit\b.*\bdiff\b", code):
+                        continue
+                    with self.subTest(where=f"{path}:{number}"):
+                        self.assertIsNone(call.search(code), line.strip())
 
 
 DEVSIDE =os.path.join(ROOT, "dev", "sandbox.d", "devside.sh")

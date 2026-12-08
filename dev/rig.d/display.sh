@@ -65,12 +65,14 @@ rig_host_snapshot() {
 
 rig_host_compare() {
   # rig_host_compare <before.json> <after.json> — 0 when the desktop is the
-  # same, 1 with a diff on stdout when it is not, 2 when there was nothing to
+  # same, 1 with the lines that differ on stdout when it is not, 2 when there was nothing to
   # compare (no desktop session).
   local before=$1 after=$2
   jq -e '.available' "$before" >/dev/null 2>&1 || return 2
   jq -e '.available' "$after" >/dev/null 2>&1 || return 2
-  diff -u --label before --label after "$before" "$after"
+  local out
+  out=$(rig_lines_differ <(jq -S . "$before") <(jq -S . "$after"))
+  [[ -z $out ]] || { printf '%s\n' "$out"; return 1; }
 }
 
 rig_host_rig_clients() {
