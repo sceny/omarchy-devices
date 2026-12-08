@@ -10,6 +10,7 @@ import importlib.util
 import json
 import os
 import re
+import select
 import shutil
 import signal
 import subprocess
@@ -400,24 +401,43 @@ def alive(pid):
         return False
 
 
+def proc_status(pid):
+    try:
+        with open("/proc/%d/status" % pid) as f:
+            return ", ".join(l.strip() for l in f if l.startswith(("State", "PPid", "SigPnd", "ShdPnd", "SigBlk", "SigIgn")))
+    except OSError:
+        return "gone"
+
+
 class ChildDiesWithBridge(unittest.TestCase):
     def test_a_killed_parent_leaves_no_child(self):
         code = ("import importlib.machinery, importlib.util, subprocess, sys, time\n"
                 "l = importlib.machinery.SourceFileLoader('b', %r)\n"
                 "m = importlib.util.module_from_spec(importlib.util.spec_from_loader('b', l)); l.exec_module(m)\n"
-                "p = subprocess.Popen(['sleep', '60'], preexec_fn=m.die_with_parent)\n"
+                "p = subprocess.Popen(['sleep', '600'], preexec_fn=m.die_with_parent)\n"
                 "print(p.pid, flush=True)\n"
                 "time.sleep(60)\n" % BRIDGE)
         parent = subprocess.Popen([sys.executable, "-c", code], stdout=subprocess.PIPE, text=True)
         try:
             child = int(parent.stdout.readline())
             self.assertTrue(alive(child))
-            parent.send_signal(signal.SIGKILL)
-            parent.wait()
-            deadline = time.time() + 5
-            while alive(child) and time.time() < deadline:
-                time.sleep(0.05)
-            self.assertFalse(alive(child))
+            # The kernel queues the signal as the parent exits, before wait()
+            # returns; the child dies once it is scheduled. Its exit is waited
+            # on, not a clock: on a stalled machine a short deadline passes
+            # before the child has run, and the last look finds it alive.
+            fd = os.pidfd_open(child)
+            try:
+                parent.send_signal(signal.SIGKILL)
+                parent.wait()
+                poll = select.poll()
+                poll.register(fd, select.POLLIN)
+                self.assertTrue(poll.poll(30000), "the child outlived its killed parent: %s" % proc_status(child))
+            finally:
+                try:
+                    signal.pidfd_send_signal(fd, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                os.close(fd)
         finally:
             parent.kill()
             parent.stdout.close()
