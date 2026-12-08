@@ -519,7 +519,11 @@ Item {
     if (reachable) {
       for (var i = 0; i < all.length; i++) {
         var p = all[i]
-        if (p && Model.isPhonePlayer(p.dbusName, p.identity, deviceName) && !Model.playerHidden(pausedSince[String(p.dbusName)], Date.now())) out.push(p)
+        if (!p || !Model.isPhonePlayer(p.dbusName, p.identity, deviceName)) continue
+        var name = String(p.dbusName)
+        if (String(p.trackTitle || "").trim()) hadTrack[name] = true
+        if (Model.playerHidden(pausedSince[name], Date.now()) || Model.playerEmpty(p.trackTitle, p.isPlaying, hadTrack[name])) continue
+        out.push(p)
       }
       out.sort(function(a, b) { return String(a.identity || "").localeCompare(String(b.identity || "")) })
       out = out.slice(0, Model.MAX_PHONE_PLAYERS)
@@ -559,6 +563,20 @@ Item {
   Connections {
     target: Mpris.players
     function onValuesChanged() { root.updatePlayers() }
+  }
+
+  // A player with no track has no card (Model.playerEmpty): it gets one when
+  // its first track or its playing arrives. Membership only: a player with a
+  // track stays in the list whatever its play state.
+  property var hadTrack: ({})
+  Instantiator {
+    model: Mpris.players
+    delegate: Connections {
+      required property var modelData
+      target: modelData
+      function onTrackTitleChanged() { root.updatePlayers() }
+      function onIsPlayingChanged() { root.updatePlayers() }
+    }
   }
 
   // The active player is the phone's: the one playing, else the one that

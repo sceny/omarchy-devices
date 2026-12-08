@@ -1479,6 +1479,14 @@ function playerHidden(pausedSinceMs, nowMs) {
   return !!pausedSinceMs && nowMs - pausedSinceMs >= PLAYER_HIDE_MS
 }
 
+// A player with no track that is not playing has nothing to show or to play
+// (#733: an app's media session it never used); Android shows no controls
+// for it. One that had a track keeps its card while the next one loads, so
+// nothing blinks on a track change.
+function playerEmpty(title, playing, hadTrack) {
+  return !playing && !hadTrack && !String(title || "").trim()
+}
+
 // One UI's own "1 more notification" (KDE Connect #51, our #52): a System
 // UI summary the phone's shade never shows. Nothing marks it but its shape:
 // from System UI, no text, no action, no reply, a count in its title.
