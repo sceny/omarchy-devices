@@ -639,8 +639,10 @@ Both start from the tag that is live now (`git tag`, the latest `vX.Y.Z` on
 cold install in `dev/sandbox run` on the candidate's SHA (`--steps script`), the
 upgrade in the same run: `dev/regression.json` names `"upgrade_from":
 "live-tag"`, so `dev/regression.sh` finds the live tag in `$SANDBOX_BASE`,
-installs it (`dev/rig sync --tree`) and upgrades it to the candidate
-(`dev/rig upgrade`). To debug it by hand, a `dev/sandbox dev` session holds the
+folds a section, moves the installed plugin to the live tag as an update does
+(`dev/rig upgrade --tree`, which keeps its `shell.json` entry) and upgrades it
+to the candidate (`dev/rig upgrade`). A live tag that does not load on the
+rig's shell still upgrades, from the setting made before it. To debug it by hand, a `dev/sandbox dev` session holds the
 live tag beside the candidate's tree (`dev sync --tree DIR --as live`,
 `docs/internals/development.md`).
 
