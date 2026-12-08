@@ -1135,8 +1135,15 @@ test("screen and apps: each state's line, current step and actions", () => {
   assert.deepEqual([checking.line, acts(checking)], ["Checking…", []])
   const tools = M.screenSetup(M.demoScreen("tools"), phone, null)
   assert.deepEqual([step(tools), acts(tools)], ["tools", ["install"]])
+  assert.deepEqual([tools.line, tools.steps[0].text], ["Get this computer ready to show Pixel 8's screen, and its apps in windows", "Get this computer ready"])
   const pair = M.screenSetup(M.demoScreen("pair"), phone, null)
   assert.deepEqual([step(pair), acts(pair), pair.showQr], ["developer", ["pair", "check"], false])
+  assert.deepEqual([pair.line, pair.steps[0].text], ["Once Pixel 8 trusts this computer, its screen opens from the Screen shortcut", "This computer is ready"])
+  // Setup never names the tools (#736).
+  ;["tools", "pair", "seen", "off", "unauthorized", "away", "ready"].forEach(k => {
+    const s = M.screenSetup(M.demoScreen(k), phone, null)
+    assert.doesNotMatch([s.line].concat(s.steps.map(x => x.text)).join("\n"), /scrcpy|\badb\b/, k)
+  })
   assert.ok(pair.usbNote !== "", "older phones: the cable")
   const waiting = M.screenSetup(M.demoScreen("pair"), phone, { phase: "qr", qr: { size: 21, dark: [] } })
   assert.deepEqual([acts(waiting), waiting.showQr, waiting.pairingNote], [["stopPair", "check"], true, "Waiting for Pixel 8 to scan it…"])

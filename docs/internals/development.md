@@ -507,7 +507,7 @@ dev/sandbox dev rig exec -- bin/kdeconnect-bridge photos-cached <device>   # the
 "${IPC[@]}" pressShortcut <key> ; "${IPC[@]}" askInfo ; "${IPC[@]}" askNotNow ; "${IPC[@]}" askFix   # an affected shortcut brings the card over the panel (demoSetup, editShortcut screen)
 "${IPC[@]}" settingsRowsInfo ; "${IPC[@]}" pressSetting <index>   # Settings' rows; a row as Enter would
 "${IPC[@]}" switchFeature screen false ; "${IPC[@]}" screenFeatureInfo   # a feature's switch on the device page shown
-"${IPC[@]}" demoScreen ready ; "${IPC[@]}" appsInfo   # demo only: the screen link's state; the Apps section
+"${IPC[@]}" demoScreen pair ; "${IPC[@]}" appsInfo   # demo only: the screen link's state (ready by default); the Apps section
 "${IPC[@]}" askRoot firewall ; "${IPC[@]}" cancelRoot   # the password card (nothing runs until Continue)
 "${IPC[@]}" demoMessageContact 555-0199 ; "${IPC[@]}" navInfo ; "${IPC[@]}" goBack ; "${IPC[@]}" goHome   # the page stack (base, stack, home shown, back tip); Esc / the arrow, and Home, as keys
 "${IPC[@]}" slowMotion 10          # stretch every transition
