@@ -11,6 +11,12 @@ has settles it.
   dev/loaded-code [PLUGIN_DIR] [--target ID]
   dev/rig exec -- dev/loaded-code PLUGIN_DIR       # in a rig
 
+With no display in the environment (a session started outside the desktop:
+an agent's run, ssh, cron), quickshell picks a shell only on the caller's
+display and finds none. The one shell of this config on another display is then
+read (`--any-display`); several are named, with the command for each, and none
+is read.
+
 Exit 0: they match. 1: the running code is older or newer than the files.
 2: the shell or the target could not be read. It sees functions added or
 removed, not an edited body; for a body, restart the shell.
@@ -50,6 +56,27 @@ def listed_functions(show_output, target):
     return names, any(l.strip() == f"target {target}" for l in show_output.splitlines())
 
 
+def show(selection):
+    return subprocess.run(["qs", "ipc", *selection, "show"], capture_output=True, text=True, timeout=10)
+
+
+def said(done):
+    """What quickshell said on a miss; 0.3 prints it on stdout, not stderr."""
+    return done.stdout + done.stderr
+
+
+def other_displays(text):
+    """quickshell's list of matching shells on other displays: (instance id, display)."""
+    return re.findall(r"^ - (\S+) \((\S+)\)$", text.split("on other displays match:", 1)[1], re.M) \
+        if "on other displays match:" in text else []
+
+
+def display_named(text):
+    m = re.search(r'on the current display "([^"]*)"', text)
+    shown = m.group(1) if m else "?"
+    return "none set" if shown == "unk" else shown
+
+
 def main(argv):
     args, target, plugin_dir = argv[1:], None, None
     while args:
@@ -61,16 +88,35 @@ def main(argv):
     plugin_dir = plugin_dir or os.path.expanduser("~/.config/omarchy/plugins/sceny.devices")
     if target is None:
         target = json.load(open(os.path.join(plugin_dir, "manifest.json")))["id"]
-    cmd = os.environ.get("LOADED_CODE_SHOW_CMD") or (
-        f'qs ipc -n -p "${{OMARCHY_PATH:-/usr/share/omarchy}}/shell" show')
+    custom = os.environ.get("LOADED_CODE_SHOW_CMD")
+    shell_dir = os.path.join(os.environ.get("OMARCHY_PATH") or "/usr/share/omarchy", "shell")
     for attempt in range(3):
-        done = subprocess.run(cmd, shell=True, capture_output=True, text=True, timeout=10)
+        if custom:
+            cmd = custom
+            done = subprocess.run(cmd, shell=True, capture_output=True, text=True, timeout=10)
+        else:
+            done = show(["-n", "-p", shell_dir])
+            others = other_displays(said(done))
+            if done.returncode and len(others) == 1:
+                print(f"no shell on this display ({display_named(said(done))}); reading the one "
+                      f"on {others[0][1]} (instance {others[0][0]})", file=sys.stderr)
+                done = show(["-n", "-p", shell_dir, "--any-display"])
         listed, found = listed_functions(done.stdout, target)
         if found and not done.returncode:
             break
         time.sleep(1)
     if done.returncode or not found:
         print(f"cannot read the running shell's IPC for target {target}", file=sys.stderr)
+        if done.returncode and said(done).strip():
+            print("quickshell says: " + said(done).strip().replace("\n", "\n  "), file=sys.stderr)
+        others = [] if custom else other_displays(said(done))
+        if len(others) > 1:
+            print("several shells of this config run on other displays; name the one to read:",
+                  file=sys.stderr)
+            for ident, display in others:
+                name = display.split("/", 1)[-1]
+                print(f"  WAYLAND_DISPLAY={name} dev/loaded-code {plugin_dir}   # instance {ident}",
+                      file=sys.stderr)
         return 2
     files = declared_functions(plugin_dir)
     missing, extra = sorted(files - listed), sorted(listed - files)
