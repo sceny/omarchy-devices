@@ -244,16 +244,32 @@ class PhonePairAfterColdBegin(Bash, unittest.TestCase):
 
 class PairWaitsForTheDataLink(Bash, unittest.TestCase):
     """The redirect into the phone lands on eth0, which has no address until the
-    emulator's data call: discovery starts only once it has one (SCE-3310)."""
+    emulator's data call: discovery starts only once it has one (SCE-3310). The
+    app connects back to the rig's address through the phone's default network,
+    so discovery also waits for a route there, and turns Wi-Fi off and on when
+    Android lost it while bringing Wi-Fi up (SCE-3357)."""
 
-    def pair(self, up_after):
+    VIA = "10.255.0.2 via 10.0.2.2 dev wlan0 table 1016 src 10.0.2.16 uid 2000"
+
+    def pair(self, up_after, route_after=1, route_after_restarts=0):
         calls = os.path.join(self.tmp, "calls")
         out = self.bash(self.session() + textwrap.dedent(f"""\
-            RIG_PHONE_DATA_TIMEOUT=1
-            sleep() {{ :; }}
+            RIG_PHONE_DATA_TIMEOUT=60
+            sleep() {{ SECONDS=$((SECONDS + ${{1%.*}})); }}
             rig_adb_shell() {{
               printf 'adb shell %s\\n' "$*" >>{calls}
-              (($(grep -c '^adb shell' {calls}) >= {up_after})) && printf '    inet 10.0.2.15/24 brd 10.0.2.255 scope global eth0\\n'
+              case $* in
+              "ip -4 addr show dev eth0")
+                (($(grep -c '^adb shell ip -4' {calls}) >= {up_after})) &&
+                  printf '    inet 10.0.2.15/24 brd 10.0.2.255 scope global eth0\\n' ;;
+              "ip route get 10.255.0.2")
+                if (($(grep -c 'set-wifi-enabled enabled' {calls}) >= {route_after_restarts} &&
+                  $(grep -c '^adb shell ip route get' {calls}) >= {route_after})); then
+                  echo "{self.VIA}"
+                else
+                  echo "RTNETLINK answers: Network is unreachable" >&2
+                fi ;;
+              esac
               return 0
             }}
             rig_adb() {{ printf 'adb %s\\n' "$*" >>{calls}; echo logcat-text; }}
@@ -269,11 +285,14 @@ class PairWaitsForTheDataLink(Bash, unittest.TestCase):
         with open(calls) as f:
             return out, f.read().splitlines()
 
+    def before_discovery(self, calls):
+        return calls[:next(i for i, c in enumerate(calls) if c.startswith("kdeconnect-cli"))]
+
     def test_discovery_starts_once_eth0_has_its_address(self):
         out, calls = self.pair(up_after=3)
         self.assertEqual(out.returncode, 0, out.stderr)
-        first_cli = next(i for i, c in enumerate(calls) if c.startswith("kdeconnect-cli"))
-        self.assertEqual(calls[:first_cli], ["adb shell ip -4 addr show dev eth0"] * 3)
+        self.assertEqual(self.before_discovery(calls),
+                         ["adb shell ip -4 addr show dev eth0"] * 3 + ["adb shell ip route get 10.255.0.2"])
         self.assertIn("mobile data up (10.0.2.15 on eth0)", out.stderr)
         self.assertIn("already paired", out.stderr)
 
@@ -284,6 +303,34 @@ class PairWaitsForTheDataLink(Bash, unittest.TestCase):
         self.assertFalse(any(c.startswith("kdeconnect-cli") for c in calls), calls)
         self.assertIn("adb -s emulator-5554 logcat -d -b all -v time", calls)
         self.assertIn("phone-logcat.log", out.stderr)
+
+    def test_discovery_waits_for_a_route_to_the_rig(self):
+        out, calls = self.pair(up_after=1, route_after=4)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        before = self.before_discovery(calls)
+        self.assertEqual(before.count("adb shell ip route get 10.255.0.2"), 4)
+        self.assertFalse(any("set-wifi-enabled" in c for c in calls), calls)
+        self.assertIn("the emulator routes to the rig (10.255.0.2)", out.stderr)
+
+    def test_a_lost_route_turns_wifi_off_and_on_and_names_the_try(self):
+        out, calls = self.pair(up_after=1, route_after=1, route_after_restarts=1)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        before = self.before_discovery(calls)
+        self.assertEqual([c for c in before if "set-wifi-enabled" in c],
+                         ["adb shell cmd wifi set-wifi-enabled disabled",
+                          "adb shell cmd wifi set-wifi-enabled enabled"])
+        self.assertIn("turning its Wi-Fi off and on (try 1 of 3)", out.stderr)
+        self.assertIn("routes to the rig (10.255.0.2), after 1 Wi-Fi restart(s)", out.stderr)
+
+    def test_no_route_after_three_restarts_fails_by_name_and_keeps_the_phone_net(self):
+        out, calls = self.pair(up_after=1, route_after=10**9)
+        self.assertNotEqual(out.returncode, 0)
+        self.assertFalse(any(c.startswith("kdeconnect-cli") for c in calls), calls)
+        self.assertEqual(sum(c == "adb shell cmd wifi set-wifi-enabled enabled" for c in calls), 3)
+        self.assertIn("try 3 of 3", out.stderr)
+        self.assertIn("no route to the rig (10.255.0.2) after 3 Wi-Fi restarts", out.stderr)
+        self.assertIn("adb shell ip route show table all", calls)
+        self.assertIn("phone-net.log", out.stderr)
 
 
 class ColdStatus(Bash, unittest.TestCase):
@@ -396,6 +443,83 @@ class ColdEnd(Bash, unittest.TestCase):
     def test_the_usage_names_end(self):
         with open(os.path.join(DEV, "rig.d", "cold.sh")) as f:
             self.assertIn("begin | end | status", f.read())
+
+
+class RestartWaitsForThePluginsTarget(Bash, unittest.TestCase):
+    """`restart-shell` returns once the plugin's IPC target is registered, not at the shell's ping (SCE-3270)."""
+
+    def restart(self, ready_after_ms, installed=True, enabled=True, timeout=None):
+        bin_dir = os.path.join(self.tmp, "bin")
+        started = os.path.join(self.tmp, "started")
+        calls = os.path.join(self.tmp, "calls")
+        # The shell answers from its start; the plugin's target appears only
+        # `ready_after_ms` later (never when negative), as a plugin that loads slowly.
+        self.tool(bin_dir, "qs", textwrap.dedent(f"""\
+            #!/bin/bash
+            printf '%s\\n' "$*" >>{calls}
+            ready=0
+            if [[ -f {started} ]] && (({ready_after_ms} >= 0)); then
+              (( $(date +%s%3N) - $(cat {started}) >= {ready_after_ms} )) && ready=1
+            fi
+            case " $* " in
+            *" show "*)
+              echo "target omarchy"
+              ((ready)) && {{ echo "target sceny.devices"; echo "  function status(): string"; }}
+              exit 0 ;;
+            *" call sceny.devices "*)
+              ((ready)) && {{ echo '{{}}'; exit 0; }}
+              echo "Target not found" >&2; exit 1 ;;
+            esac
+            exit 1
+            """))
+        self.tool(bin_dir, "omarchy", textwrap.dedent(f"""\
+            #!/bin/bash
+            echo '[{{"id": "sceny.devices", "enabled": {"true" if enabled else "false"}}}]'
+            """))
+        with open(os.path.join(DEV, "rig")) as f:
+            text = f.read()
+        body = text[text.index("cmd_restart_shell() {"):]
+        body = body[:body.index("\n}\n") + 3]
+        out = self.bash(self.session() + textwrap.dedent(f"""\
+            rig_select() {{ :; }}
+            rig_export_env() {{ :; }}
+            rig_guard_sandbox() {{ :; }}
+            rig_guard_nested_display() {{ :; }}
+            rig_guard_nested_shell() {{ :; }}
+            rig_kill_tree() {{ :; }}
+            rig_wait_gone() {{ :; }}
+            rig_state_set() {{ :; }}
+            rig_start_shell() {{ date +%s%3N >{started}; }}
+            RIG_SHELL_PID=1
+            {f'mkdir -p "$RIG_PLUGINS_DIR/$RIG_PLUGIN_ID"' if installed else ':'}
+            : >{calls}
+            """) + body + textwrap.dedent("""\
+            cmd_restart_shell
+            rig_ipc status
+            """), env=dict({"PATH": bin_dir + ":" + self.env["PATH"]},
+                           **({"RIG_PLUGIN_IPC_TIMEOUT": str(timeout)} if timeout else {})))
+        with open(calls) as f:
+            return out, f.read().splitlines()
+
+    def test_a_plugin_that_loads_slowly_answers_once_the_restart_returns(self):
+        out, _ = self.restart(2000)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertNotIn("Target not found", out.stderr)
+        self.assertIn("IPC target sceny.devices is registered", out.stderr)
+
+    def test_a_target_never_registered_fails_loudly_within_the_bound(self):
+        out, _ = self.restart(-1, timeout=2)
+        self.assertNotEqual(out.returncode, 0)
+        self.assertIn("has not registered the IPC target sceny.devices after 2s", out.stderr)
+
+    def test_no_plugin_installed_has_no_target_to_wait_for(self):
+        out, calls = self.restart(-1, installed=False, timeout=2)
+        self.assertFalse(any("show" in c for c in calls), calls)
+        self.assertIn("Target not found", out.stderr)
+
+    def test_a_disabled_plugin_has_no_target_to_wait_for(self):
+        out, calls = self.restart(-1, enabled=False, timeout=2)
+        self.assertFalse(any("show" in c for c in calls), calls)
 
 
 class Upgrade(Bash, unittest.TestCase):
