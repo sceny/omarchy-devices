@@ -4812,14 +4812,30 @@ def screen_pair(device_id, wait=PAIR_WAIT_SEC, sleep=time.sleep, emit=None, cloc
     screen_record(device_id, dict({"paired": True, "at": int(time.time())},
                                   **({"serial": paired_serial(out)} if paired_serial(out) else {})))
     emit({"ev": "paired"})
-    for _ in range(CONNECT_WAIT_SEC):
+    # The device trusts the new key a moment after the pairing ends, and
+    # refuses a connect before then in the TLS handshake, which `adb connect`
+    # does not report: adb's list says when it is connected, and a connect
+    # dropped meanwhile is made again.
+    deadline = clock() + CONNECT_WAIT_SEC
+    while True:
         service = next((s for s in mdns_services() if s["kind"] == "connect" and s["host"] == found["host"]), None)
         if service:
-            adb(["connect", "%s:%d" % (service["host"], service["port"])], timeout=CONNECT_WAIT_SEC)
+            serial = "%s:%d" % (service["host"], service["port"])
+            if adb_state(serial) == "":
+                adb(["connect", serial], timeout=CONNECT_WAIT_SEC)
+            if adb_state(serial) == "device":
+                emit({"ev": "connected"})
+                return EXIT_OK
+        if clock() >= deadline:
             break
         sleep(1)
-    emit({"ev": "connected"})
-    return EXIT_OK
+    emit({"ev": "error", "message": "Paired, but the device did not take the connection"})
+    return EXIT_FAILED
+
+
+def adb_state(serial):
+    """adb's state for a serial it holds ("device", "offline", …), or ""."""
+    return next((d["state"] for d in parse_adb_devices(adb(["devices", "-l"])[1]) if d["serial"] == serial), "")
 
 
 # ---- Wireless debugging turned on again (#590) ----

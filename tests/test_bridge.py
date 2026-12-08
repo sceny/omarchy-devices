@@ -2617,6 +2617,54 @@ class Hardening(unittest.TestCase):
         self.assertEqual(code, bridge.EXIT_CANCELLED)
         self.assertLessEqual(len(naps), 31, "a sleep that returns at once cannot lengthen the wait")
 
+    def pair_then_connect(self, taken_on):
+        """screen_pair with a device that drops the first `taken_on - 1`
+        connects in the TLS handshake (adb then does not list it), as a device
+        does before it trusts the key it was just paired with."""
+        saved = bridge.subprocess.run, bridge.screen_tools, bridge.mdns_services, bridge.adb, bridge.screen_record
+        name = "sceny-" + bridge.base64.b32encode(b"\x01" * 5).decode().lower().rstrip("=")
+        connects, held, events = [], [], []
+
+        def fake_adb(args, **kwargs):
+            if args[0] == "pair":
+                return 0, "Successfully paired to 192.168.1.20:37099 [guid=adb-0A1B2C3D-xYz]\n"
+            if args[0] == "connect":
+                connects.append(args[1])
+                if len(connects) >= taken_on:
+                    held.append(args[1])
+                return 0, "connected to %s\n" % args[1]
+            if args[0] == "devices":
+                return 0, "List of devices attached\n" + "".join("%s device\n" % s for s in held)
+            return 0, ""
+
+        bridge.subprocess.run = lambda *a, **k: subprocess.CompletedProcess(a, 0, "", "")
+        bridge.screen_tools = lambda: {"ok": True}
+        bridge.mdns_services = lambda: [{"name": name, "kind": "pairing", "host": "192.168.1.20", "port": 37099},
+                                        {"name": "adb-0A1B2C3D-xYz", "kind": "connect", "host": "192.168.1.20", "port": 41234}]
+        bridge.adb = fake_adb
+        bridge.screen_record = lambda *a, **k: {}
+        real_urandom, ticks = os.urandom, iter(range(0, 10000))
+        try:
+            bridge.os.urandom = lambda n: b"\x01" * n
+            code = bridge.screen_pair("p1", wait=30, sleep=lambda s: None, emit=events.append,
+                                      clock=lambda: next(ticks))
+        finally:
+            bridge.os.urandom = real_urandom
+            bridge.subprocess.run, bridge.screen_tools, bridge.mdns_services, bridge.adb, bridge.screen_record = saved
+        return code, [e["ev"] for e in events], connects
+
+    def test_a_connect_the_device_drops_after_pairing_is_made_again(self):
+        code, evs, connects = self.pair_then_connect(taken_on=2)
+        self.assertEqual(code, bridge.EXIT_OK)
+        self.assertEqual(evs[-2:], ["paired", "connected"])
+        self.assertEqual(connects, ["192.168.1.20:41234"] * 2)
+
+    def test_connected_only_when_adb_holds_the_device(self):
+        code, evs, connects = self.pair_then_connect(taken_on=10 ** 6)
+        self.assertEqual(code, bridge.EXIT_FAILED)
+        self.assertEqual(evs[-2:], ["paired", "error"], "never connected: never said so")
+        self.assertLessEqual(len(connects), bridge.CONNECT_WAIT_SEC + 1, "the wait ends on the clock")
+
 
 class AskingThePhoneForEveryConversation(unittest.TestCase):
     def make(self, owner=":1.9"):
