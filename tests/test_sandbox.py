@@ -16,6 +16,7 @@ real container; this one runs in CI, where there is no podman.
 """
 
 import calendar
+import fcntl
 import glob
 import importlib.util
 import io
@@ -604,7 +605,8 @@ class EveryContainerIsLeased(unittest.TestCase):
 
     def test_a_run_takes_its_lease_before_the_store_and_its_units(self):
         run = self.script[self.script.index("cmd_run() {") :]
-        self.assertLess(run.index('lease_take "$class"'), run.index("store_lock_acquire"))
+        self.assertIn('lease_and_store_lock "$class"', run)
+        self.assertNotIn("store_lock_acquire", run[: run.index("run_unit")])
         self.assertIn("class=sandbox:device", run)
         self.assertIn("lease_give \"$SB_LEASE\"", self.script[self.script.index("run_cleanup() {") :])
 
@@ -1886,6 +1888,35 @@ exit 0
         first_build = next(i for i, c in enumerate(calls) if c.startswith("build "))
         self.assertIn("rm -f aaa111", calls[:first_build], calls)
 
+    def test_a_build_waiting_for_the_store_lock_holds_no_lease(self):
+        # The allocator frees a lease not bound within 120 s; a run holds the lock to its end.
+        os.makedirs(self.state, exist_ok=True)
+        lock = open(os.path.join(self.state, ".lock"), "a")
+        self.addCleanup(lock.close)
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        p = self.run_sandbox("cmd_build --ref HEAD --profile devices", build="return 0", background=True)
+        for _ in range(200):
+            if "lease release l-1796600000-0a1b2c" in self.allocator():
+                break
+            time.sleep(0.1)
+        else:
+            fcntl.flock(lock, fcntl.LOCK_UN)
+            out, err = p.communicate(timeout=60)
+            self.fail("the lease was held while the store lock was busy: " + out + err)
+        self.assertFalse([c for c in self.allocator() if c.startswith("lease bind")], self.allocator())
+        fcntl.flock(lock, fcntl.LOCK_UN)
+        out, err = p.communicate(timeout=60)
+        self.assertEqual(p.returncode, 0, out + err)
+        calls = self.allocator()
+        self.assertEqual([c.split()[1] for c in calls], ["acquire", "release", "acquire", "bind", "release"], calls)
+        self.assertIn("given back while the store lock is busy", err)
+
+    def test_the_pin_check_takes_the_store_lock_before_its_lease(self):
+        with open(SANDBOX) as f:
+            script = f.read()
+        body = script[script.index("pins_check() {") :]
+        self.assertLess(body.index("store_lock_acquire"), body.index("helper_lease"))
+
     def test_a_build_holds_one_sandbox_image_lease_and_every_step_runs_in_its_scope(self):
         r = self.run_sandbox("cmd_build --ref HEAD --profile devices", build="return 0")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
@@ -2027,7 +2058,7 @@ class StaleRuns(unittest.TestCase):
         for name in ("cmd_run", "dev_pull"):
             body = re.search(r"^" + name + r"\(\) \{\n(.*?)^\}", script, re.MULTILINE | re.DOTALL)
             self.assertIsNotNone(body, name)
-            self.assertIn("store_lock_acquire\n  clear_stale_runs\n", body.group(1), name)
+            self.assertRegex(body.group(1), r"(?s)store_lock_acquire\n  clear_stale_runs\n|lease_and_store_lock .*?\n  \}\n(  [A-Z_]+=.*\n|  step .*\n)*  clear_stale_runs\n", name)
 
 
 class StaleRunsKeptWhileMounted(unittest.TestCase):
@@ -2800,7 +2831,7 @@ class DevelopRunsGetDevelopsHarness(unittest.TestCase):
     def test_the_build_and_its_check_happen_under_the_runs_store_lock(self):
         with open(SANDBOX) as f:
             body = function_text(f.read(), "cmd_run")
-        self.assertLess(body.index("store_lock_acquire"), body.index('harness_refresh "$profile"'))
+        self.assertLess(body.index("lease_and_store_lock"), body.index('harness_refresh "$profile"'))
         self.assertLess(body.index('harness_refresh "$profile"'), body.index("make_archive"))
         self.assertIn('[[ $harness == pr ]] || harness_refresh "$profile"', body)
 
