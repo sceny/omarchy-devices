@@ -13,6 +13,11 @@ GitHub release with these notes.
 - The panel loads again on Omarchy 4.6.0, whose own WheelScroll took the place of the plugin's (#648).
 - The panel loads with Qt 6.12, which shows a file only the components its folder's `qmldir` lists: every component is listed, and a test fails when one used by name is not (#365).
 - Opening a conversation with a picture no longer logs a binding loop on the picture's preview (#160).
+- The screen and apps connect to a device over Wi-Fi only at an address KDE Connect has verified for it. A device whose KDE Connect is away and that has only Wireless debugging is connected over USB once (#469).
+- A file opened from a message is linked in a folder of its own, with an extension from a fixed list of types, and a picture is shown only from a file the plugin wrote itself (#469).
+- An app's package is read in bounded pieces within one budget per app, a package that claims to be huge is refused before it is read, and an app that cannot be read safely shows no icon and is not tried again (#469, #473).
+- Saving or opening a file from the device's storage reads only a regular file on that storage, and keeps its date (#318, #471).
+- Root steps start from `/usr/bin/pkexec` (#471).
 
 ## 0.8.5 — 2026-10-14
 

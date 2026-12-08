@@ -252,7 +252,15 @@ Keep them; change one only with the owner.
   Connect pointed at the device's address, kept with the user's own custom
   devices; else `wake`: KDE Connect on the device let run in the
   background and opened). The away card shows only when no gateway reaches
-  it.
+  it. The one exception is adb's match (`match_adb`): a Wi-Fi entry counts
+  only at an address KDE Connect reports for the device
+  (`reachableAddresses`), and a USB entry by the device's own serial, else,
+  when no entry matched by serial or address, by the device's name
+  (Android's device name read over adb, or its model): a cable is the
+  user's own act. A USB entry not yet allowed counts only to ask for that
+  allow on the device. A device with KDE Connect away and only Wi-Fi adb is
+  not matched and its screen link is not offered: the user connects it over
+  USB once.
 - **One switch gets a feature working.** Turning a feature on runs every
   step the plugin can, across its gateways, this computer's packages
   first (one password card for them); it stops only at a step the user
