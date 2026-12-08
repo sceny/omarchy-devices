@@ -89,8 +89,26 @@ systemctl --user show -p LoadState --value sandbox.slice   # prints: loaded
 ```
 
 `MemoryMax` is the total the sandboxes on the host may use together. Set it to the share of
-memory the host gives the sandbox, and never below one container's `SANDBOX_MEMORY` (10g by
-default).
+memory the host gives the sandbox, and never below the largest class limit below.
+
+**The memory lease.** Every container takes its memory from machine-host, the machine's
+allocator (`~/.local/share/machine-host/bin/machine-host`), before it starts, and gives it
+back when it ends: a `run` one `sandbox:device` lease (a rig or script step) or
+`sandbox:unit` (tests only) for all its units, a session `sandbox:session` for its TTL, a
+helper container (pictures, a video, the pin check) `sandbox:helper`, a `build`
+`sandbox:image` for every step of every image (a `run` that builds first, its run's
+lease). A build's steps run in one scope in `sandbox.slice`,
+`sceny-sandbox-build-<lease id>.scope`, bound to the lease before the first step, so the
+allocator meters the build and names it in a kill. A stopped build (SIGTERM, Ctrl-C) ends
+the `podman build` it started (SIGTERM, then SIGKILL after 30 s) and waits for that scope
+to empty before it gives the lease back; a scope that does not empty keeps the lease. The container's
+memory is the lease's limit (`dev/sandbox status` lists them). A busy allocator stops the
+start with its reason and exit 75 (`dev start --wait` waits in its queue first); no
+allocator, or a refusal, exit 69. `/tmp` is a tmpfs charged to the same memory: beside the
+emulator it is the free space the emulator checks for before it boots (7.5 GiB, of which a
+booted rig uses about 1.2 GiB), elsewhere what the lease leaves beside the work. A session
+holds one rig and one emulator: a second `dev up`, or `dev/rig up` with a phone beside a
+running one, is refused, since two emulators do not fit in one lease.
 
 ### One exact commit: `dev/sandbox run`
 
@@ -179,7 +197,10 @@ dev/sandbox verify-clean                           # nothing left behind
   both. A container a reboot left listed as running (podman misses the reboot
   when the store's tmpdir outlived it) goes the same way, and holds no rig
   slot meanwhile: one that started before this boot with no conmon carrying
-  its id.
+  its id. So does a container a run left in `removing` (killed while its own
+  `podman rm` ran: the storage is gone, the record stays). A `podman rm` that
+  fails, or a container podman cannot inspect, is named in a warning; the run
+  directories are then kept, never removed blind.
 - **Read the results as data.** `summary.json`, `results.tsv`, `logs/` and
   `screenshots/` in the output directory; judge the screenshots as in
   [Screenshots](screenshots.md). Do not run anything from that directory.
@@ -360,7 +381,8 @@ dev/rig ps | reap | verify-clean | logs <name> | exec -- <cmd> | selftest
 
 The session's rig has no owner process: it ends with `dev stop` or its TTL, and
 `dev rig` addresses it for you. `dev/sandbox dev up` starts it (about 2 to 4
-minutes).
+minutes; `--bare` for no plugin installed). `dev rig up` gets `--owner none` too
+unless it names one: every process above it ends when `up` returns.
 
 **The phone.** A headless emulator (`emulator -no-window`, API 34 x86_64 Google
 APIs image, KVM) started and deleted by the rig, with the pinned KDE Connect
@@ -376,6 +398,7 @@ dev/rig phone battery 20          # the phone's battery level
 dev/rig phone notify Calendar "Team sync at 3 pm"
 dev/rig phone sms 5550100 "Lunch at noon?"   # an incoming text (the emulator cannot send one out)
 dev/rig phone call 5550100        # ring; hangup 0 ends it
+dev/rig phone clip                # what the phone's clipboard holds now
 dev/rig phone adb-pair            # the panel's adb QR pairing, once (a code as argument: the phone takes that one, and it must fail)
 ```
 
@@ -506,7 +529,8 @@ See [Screenshots](screenshots.md): demo data only.
 
 `main` is what users install and moves only at a release; changes go into
 `develop` through pull requests, CI green and checked in the sandbox. A
-release merges `develop` into `main`; the `release` workflow tags it and
+release merges its candidate branch, cut from `develop`, into `main`; the
+`release` workflow tags it and
 publishes the notes from [CHANGELOG.md](../../CHANGELOG.md).
 The checks that close a release, and the owner's go, are in
 [Releasing](releasing.md).

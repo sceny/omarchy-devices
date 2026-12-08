@@ -555,7 +555,7 @@ class OmarchyContactsApp(unittest.TestCase):
     def test_the_name_goes_over_wl_copy_stdin(self):
         ran = []
         bridge.copy_private("Sam Chen", run=lambda cmd, **kw: ran.append((cmd, kw.get("input"))))
-        self.assertEqual(ran, [(["wl-copy", "--type", "text/plain;charset=utf-8"], b"Sam Chen")])
+        self.assertEqual(ran, [(["wl-copy", "--sensitive", "--type", "text/plain;charset=utf-8"], b"Sam Chen")])
 
 
 class ContactVerbsOverStdin(unittest.TestCase):

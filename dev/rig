@@ -156,6 +156,12 @@ cmd_up() {
   ))
   [[ -z $existing ]] ||
     rig_die "this owner already has a rig ($existing); run 'dev/rig down', or give the second one its own --owner"
+  # One phone per registry, whoever owns it: an emulator takes about 4 GiB, and the
+  # sandbox's memory lease holds one. A second is refused before it starts.
+  local phoned
+  if ((phone)) && phoned=$(rig_phone_running); then
+    rig_die "a rig with a phone runs already ($phoned): one emulator at a time, its memory is sized for one; run 'dev/rig down' on it, or bring this one up with --no-phone"
+  fi
 
   local session
   session=$(rig_new_session_dir)
@@ -435,7 +441,11 @@ cmd_status() {
     printf '  rig         %s\n' "$RIG_ID"
     printf '  plugin      %s\n' "$(rig_state_get plugin_id || echo "$RIG_PLUGIN_ID")"
     printf '  source      %s\n' "$(rig_state_get source || echo '?')"
-    printf '  owner       %s pid %s\n' "$(rig_state_get owner_name || echo '-')" "$(rig_state_get owner_pid || echo none)"
+    if [[ -n $(rig_state_get owner_pid) ]]; then
+      printf '  owner       %s pid %s\n' "$(rig_state_get owner_name || echo '-')" "$(rig_state_get owner_pid)"
+    else
+      printf '  owner       none (only the TTL ends it)\n'
+    fi
     printf '  lease       %s, ttl %s\n' "$(rig_lease_state "$RIG_SESSION")" "$(rig_fmt_duration "$(rig_state_get ttl || echo 0)")"
     printf '  session     %s\n' "$RIG_SESSION"
     printf '  sandbox     HOME=%s\n' "$RIG_HOME"
@@ -470,22 +480,7 @@ cmd_check() {
   rig_guard_stubs
   rig_guard_hidden
 
-  rig_plugin_installed && omarchy plugin remove "$RIG_PLUGIN_ID" --yes >/dev/null 2>&1
-  rig_check_host_untouched
-  rig_check_lease
-  rig_check_shell_services_off
-  rig_check_manifest
-  rig_check_cold_install
-  rig_check_enable
-  rig_check_devices
-  rig_check_screenshot
-  rig_check_hidden
-  rig_check_repeat_install
-  rig_check_disable
-  rig_check_remove
-  rig_check_shell_services_off
-  rig_check_host_untouched
-  rig_check_hidden
+  rig_check_all
 
   rig_write_summary_file
   rig_check_summary

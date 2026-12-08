@@ -6,9 +6,9 @@
 #   unpack [src|live] a tar of the tree on stdin becomes /work/src (a git checkout, for dev/rig),
 #                     or /work/live, a second tree (the tag an upgrade starts from); a tree with no
 #                     dev/ of its own (GHA Runners) gets the image's rig beside it, untracked
-#   up [--no-phone] [TTL]
+#   up [--no-phone] [--bare] [TTL]
 #                     seed the rig's phone cache (Devices' image only) and bring the rig up (no owner, TTL seconds)
-#   rig ARGS...       dev/rig on the session's one rig
+#   rig ARGS...       dev/rig on the session's one rig; `rig up` with no --owner gets --owner none
 #   shot NAME         a screenshot of the rig into /out/screenshots/NAME.png
 #   record NAME SECONDS FPS [-- COMMAND...]
 #                     frames into /out/rec/NAME/ while COMMAND runs
@@ -18,7 +18,7 @@
 
 set -uo pipefail
 
-SRC=/work/src
+SRC=${DEVSIDE_SRC:-/work/src} # the tests point it at a stub rig
 OUT=/out
 export RIG_COMPOSITOR_OUTSIDE_NS=1 RIG_COMPOSITOR_ATTEMPTS=60
 
@@ -38,6 +38,14 @@ rig() {
   local id
   cd "$SRC" || die "no tree is synced yet (dev/sandbox dev sync)"
   id=$(rig_id)
+  if [[ ${1:-} == up ]]; then
+    [[ -z $id ]] || die "the session already has a rig ($id); 'rig down' first"
+    # Every ancestor here is a wrapper that ends with this exec (the exec's
+    # timeout, then nothing), so a resolved owner is gone as soon as `up`
+    # returns and the keeper reaps the rig. The session's TTL bounds it instead.
+    [[ " $* " == *" --owner "* ]] || set -- "$@" --owner none
+    exec dev/rig "$@"
+  fi
   if [[ -n $id ]]; then exec dev/rig --rig "$id" "$@"; fi
   exec dev/rig "$@"
 }
@@ -72,10 +80,11 @@ unpack)
   mv /work/incoming "$dest" || die "could not put the tree in place"
   ;;
 up)
-  ttl=7200 phone=()
+  ttl=7200 phone=() bare=()
   for arg in "$@"; do
     case $arg in
     --no-phone) phone=(--no-phone) ;;
+    --bare) bare=(--bare) ;;
     *) ttl=$arg ;;
     esac
   done
@@ -85,7 +94,11 @@ up)
     mkdir -p "$cache" && cp /opt/sandbox/cache/* "$cache"/ || die "no phone cache in the image"
   fi
   cd "$SRC" || die "no tree is synced yet (dev/sandbox dev sync)"
-  exec dev/rig up "${phone[@]}" --owner none --ttl "$ttl"
+  # One rig per session: the session's memory lease holds one emulator, and two
+  # do not fit in it. `rig up` refuses the same way.
+  id=$(rig_id)
+  [[ -z $id ]] || die "the session already has a rig ($id); 'rig down' first"
+  exec dev/rig up "${phone[@]}" "${bare[@]}" --owner none --ttl "$ttl"
   ;;
 rig) rig "$@" ;;
 shot)

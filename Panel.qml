@@ -243,6 +243,9 @@ Panel {
   // Stretches every transition; 1 normally. The `slowMotion` IPC sets it, so
   // a transition can be caught mid-way in a screenshot.
   property real motion: 1
+  // The panel's window is up (open, or fading out): what loops runs only
+  // then, since a closed panel's items keep `visible`.
+  readonly property bool onScreen: panel.visible
 
   function applyShownPage() {
     showSettings = settingsOpen
@@ -2775,7 +2778,7 @@ Panel {
   function copyCode(n) {
     var code = noteCode(n)
     if (code === "") return
-    Clipboard.copyText(code, function() { if (phone) phone.report("Code copied", false) })
+    Clipboard.copySecret(code, function() { if (phone) phone.report("Code copied", false) })
   }
   // A hidden text notification's code is in the conversations: they are read
   // once one shows, as opening Messages would.
@@ -4499,7 +4502,7 @@ Panel {
           color: Qt.darker(root.foreground, 1.55)
           font.family: root.fontFamily
           font.pixelSize: Style.font.icon
-          RotationAnimator on rotation { from: 0; to: 360; duration: Model.MOTION.inMs * 4 * root.motion; loops: Animation.Infinite; running: !!root.screenOpening }
+          RotationAnimator on rotation { from: 0; to: 360; duration: Model.MOTION.inMs * 4 * root.motion; loops: Animation.Infinite; running: root.onScreen && !!root.screenOpening }
         }
       }
       // Tips: a section of its own at the foot of the waiting card, one tip
@@ -4558,7 +4561,7 @@ Panel {
 
       Flickable {
         id: panelFlick
-        WheelScroll { flickable: panelFlick; motion: root.motion }
+        WheelGlide { flickable: panelFlick; motion: root.motion }
         anchors.fill: parent
         // The screen opening: the page gives way to the waiting window.
         opacity: root.screenOpening ? 0 : 1

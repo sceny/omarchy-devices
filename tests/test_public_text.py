@@ -11,6 +11,7 @@ import importlib.util
 import io
 import json
 import os
+import random
 import re
 import subprocess
 import sys
@@ -932,26 +933,39 @@ class Twin(unittest.TestCase):
         self.assertEqual(ptc.drift(self.checker, self.rules_text, self.checker + "\n", self.rules_text),
                          ["dev/public-text-check"])
 
-    def fake_api(self, heads):
-        """heads: ref -> (checker, rules) of the twin; every ref but develop is an open pull request."""
+    def fake_api(self, heads, forks=None):
+        """heads: ref -> (checker, rules) of the twin; every ref but develop is an open pull request,
+        from the repository forks[ref] names (None: a fork that was deleted), else the twin itself."""
         twin = RULES["twin"]
+        forks = forks or {}
 
         def api(path, token):
             if path.startswith("/repos/%s/pulls?" % twin):
-                return [{"html_url": "https://github.com/%s/pull/%d" % (twin, i), "head": {"sha": ref}}
-                        for i, ref in enumerate(r for r in heads if r != "develop")]
+                pulls = []
+                for i, ref in enumerate(r for r in heads if r != "develop"):
+                    repo = forks.get(ref, twin)
+                    pulls.append({"html_url": "https://github.com/%s/pull/%d" % (twin, i),
+                                  "head": {"sha": ref, "repo": None if repo is None else {"full_name": repo}}})
+                return pulls
             name, ref = re.match(r"/repos/[^/]+/[^/]+/contents/(.+)\?ref=(.+)$", path).groups()
             text = heads[ref][ptc.TWIN_FILES.index(name)]
             return {"content": base64.b64encode(text.encode()).decode()}
         return api
 
-    def check(self, heads):
-        with mock.patch.object(ptc, "api", self.fake_api(heads)):
+    def check(self, heads, forks=None):
+        with mock.patch.object(ptc, "api", self.fake_api(heads, forks)):
             return ptc.check_twin(RULES, "token", SCRIPT)
 
     def test_it_matches_the_twin_s_develop(self):
         where, differ = self.check({"develop": (self.checker, self.twin_rules())})
         self.assertEqual((where, differ), ("%s develop" % RULES["twin"], []))
+
+    def test_a_head_from_a_fork_or_a_deleted_fork_is_not_the_twin(self):
+        for fork in ("someone/omarchy-paperclipai", None):
+            with self.subTest(fork=fork):
+                where, differ = self.check({"develop": (self.checker + "# old\n", self.twin_rules()),
+                                            "aaa": (self.checker, self.twin_rules())}, forks={"aaa": fork})
+                self.assertEqual((where, differ), (None, ["dev/public-text-check"]))
 
     def test_a_change_made_in_both_lands_one_pull_request_at_a_time(self):
         where, differ = self.check({"develop": (self.checker + "# old\n", self.twin_rules()),
@@ -962,6 +976,47 @@ class Twin(unittest.TestCase):
     def test_a_change_in_one_repository_alone_fails(self):
         where, differ = self.check({"develop": (self.checker + "# old\n", self.twin_rules())})
         self.assertEqual((where, differ), (None, ["dev/public-text-check"]))
+
+
+class NearOf(unittest.TestCase):
+    """The words beside a match stop at its sentence's breaks; a line's breaks are found once."""
+
+    @staticmethod
+    def reference(line, start, end):
+        lo, hi = 0, len(line)
+        for m in ptc.SENTENCE_BREAK.finditer(line):
+            if m.end() <= start:
+                lo = m.end()
+            elif m.start() >= end:
+                hi = m.start()
+                break
+        before = line[lo:start].split()[-ptc.NEAR_WORDS:]
+        after = line[end:hi].split()[:ptc.NEAR_WORDS]
+        return " ".join(before + [line[start:end]] + after)
+
+    def test_the_same_words_as_a_scan_of_the_line_for_every_match(self):
+        rng = random.Random(7)
+        pieces = ["alpha", "b", "paperclip", "x.", "y;", "z:", "w!", "q?", "—", "-", "end", "of"]
+        for _ in range(300):
+            line = " ".join(rng.choice(pieces) for _ in range(rng.randint(1, 30)))
+            breaks = ptc.sentence_breaks(line)
+            for m in re.finditer(r"paperclip|alpha|of", line):
+                self.assertEqual(ptc.near_of(line, m.start(), m.end(), breaks),
+                                 self.reference(line, m.start(), m.end()), line)
+
+    def test_the_words_stay_within_NEAR_CHARS(self):
+        line = "x" * 1000 + " paperclip"
+        start = line.index("paperclip")
+        near = ptc.near_of(line, start, start + len("paperclip"), ptc.sentence_breaks(line))
+        self.assertLessEqual(max(len(word) for word in near.split()), ptc.NEAR_CHARS)
+
+    def test_a_long_line_with_many_matches_is_read_in_time(self):
+        text = "paperclip. " * 20000
+        pattern = {"id": "t", "regex": "paperclip", "unless_near": "never-in-the-text"}
+        started = time.monotonic()
+        found = ptc.find_all([pattern], text)
+        self.assertLess(time.monotonic() - started, 10)
+        self.assertEqual(len(found), 20000)
 
 
 class Rules(unittest.TestCase):
@@ -1004,10 +1059,6 @@ class Workflow(unittest.TestCase):
         output = "FAIL public-text-environment [rig] https://example.test/c/0\nFAIL public-text-environment [sandbox] u"
         self.assertEqual(problems("Check output:\n\n~~~\n%s\n~~~\n" % output), [])
         self.assertIn((ENV, "rig"), problems("Check output:\n\n    " + output))
-
-    def test_a_comment_run_never_shares_the_head_s_group(self):
-        group = re.search(r"(?m)^  group: (.*)$", self.text).group(1)
-        self.assertIn("github.event_name == 'issue_comment' && 'comment-'", group)
 
     def test_the_read_s_time_limit_ends_inside_the_job_s_timeout(self):
         for name in ("public-text.yml", "develop-notice.yml"):

@@ -503,7 +503,12 @@ rig_start_shell() {
   local cold_path launch=()
   cold_path=$(rig_state_get cold_path 2>/dev/null || true)
   [[ -n $cold_path ]] && launch=(env "PATH=$cold_path")
-  nohup "${RIG_IN_NS[@]}" "${launch[@]}" quickshell -p "$OMARCHY_PATH/shell" >>"$log" 2>&1 &
+  # setsid: a session of its own, as the keeper's. A shell `rig check` starts
+  # again would otherwise be in the check's process group, and a timeout that
+  # ends the check (`timeout` kills its whole group) would end the shell too,
+  # leaving the next sync or check with none. Teardown follows the process
+  # tree (rig_kill_tree), not the group, so it still stops it.
+  nohup setsid "${RIG_IN_NS[@]}" "${launch[@]}" quickshell -p "$OMARCHY_PATH/shell" >>"$log" 2>&1 &
   RIG_SHELL_PID=$!
   rig_state_set shell_pid "$RIG_SHELL_PID"
 

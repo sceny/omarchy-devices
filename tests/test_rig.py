@@ -8,9 +8,11 @@ of the selftest the same way."""
 import hashlib
 import os
 import shutil
+import signal
 import subprocess
 import tempfile
 import textwrap
+import time
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -240,6 +242,50 @@ class PhonePairAfterColdBegin(Bash, unittest.TestCase):
             self.assertNotIn(grant, body)
 
 
+class PairWaitsForTheDataLink(Bash, unittest.TestCase):
+    """The redirect into the phone lands on eth0, which has no address until the
+    emulator's data call: discovery starts only once it has one (SCE-3310)."""
+
+    def pair(self, up_after):
+        calls = os.path.join(self.tmp, "calls")
+        out = self.bash(self.session() + textwrap.dedent(f"""\
+            RIG_PHONE_DATA_TIMEOUT=1
+            sleep() {{ :; }}
+            rig_adb_shell() {{
+              printf 'adb shell %s\\n' "$*" >>{calls}
+              (($(grep -c '^adb shell' {calls}) >= {up_after})) && printf '    inet 10.0.2.15/24 brd 10.0.2.255 scope global eth0\\n'
+              return 0
+            }}
+            rig_adb() {{ printf 'adb %s\\n' "$*" >>{calls}; echo logcat-text; }}
+            kdeconnect-cli() {{
+              printf 'kdeconnect-cli %s\\n' "$*" >>{calls}
+              [[ $* == "--list-devices --id-only" ]] && echo phone-id
+              [[ $* == --list-devices ]] && echo "- phone: phone-id (paired and reachable)"
+              return 0
+            }}
+            : >{calls}
+            rig_kdc_pair
+            """))
+        with open(calls) as f:
+            return out, f.read().splitlines()
+
+    def test_discovery_starts_once_eth0_has_its_address(self):
+        out, calls = self.pair(up_after=3)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        first_cli = next(i for i, c in enumerate(calls) if c.startswith("kdeconnect-cli"))
+        self.assertEqual(calls[:first_cli], ["adb shell ip -4 addr show dev eth0"] * 3)
+        self.assertIn("mobile data up (10.0.2.15 on eth0)", out.stderr)
+        self.assertIn("already paired", out.stderr)
+
+    def test_no_data_link_fails_by_name_and_keeps_the_phone_log(self):
+        out, calls = self.pair(up_after=10**9)
+        self.assertNotEqual(out.returncode, 0)
+        self.assertIn("mobile data did not come up", out.stderr)
+        self.assertFalse(any(c.startswith("kdeconnect-cli") for c in calls), calls)
+        self.assertIn("adb -s emulator-5554 logcat -d -b all -v time", calls)
+        self.assertIn("phone-logcat.log", out.stderr)
+
+
 class ColdStatus(Bash, unittest.TestCase):
     """`cold status` reports a warm rig; it is not a failure."""
 
@@ -307,6 +353,36 @@ class SelftestLeavesRealRigsAlone(Bash, unittest.TestCase):
         self.assertNotIn("is not a socket", out.stderr)
 
 
+class OnePhone(Bash, unittest.TestCase):
+    """A second emulator is refused before it starts: two did not fit in a
+    10 GB sandbox session, and the kernel killed qemu three times."""
+
+    def rig(self, name, phone, created_ago=0, ttl=0):
+        d = os.path.join(self.env["RIG_TMP_ROOT"], name)
+        os.makedirs(d)
+        with open(os.path.join(d, "rig.state"), "w") as f:
+            f.write(f"plugin_id=sceny.devices\nphone={phone}\nowner_pid=\ncreated={int(time.time()) - created_ago}\nttl={ttl}\n")
+
+    def running(self):
+        return self.bash("rig_phone_running; echo \"rc=$?\"\n").stdout.split()
+
+    def test_a_live_rig_with_a_phone_is_found(self):
+        self.rig("sceny.devices.20261207-000000.aaaaaa", 1)
+        self.assertEqual(self.running(), ["sceny.devices.20261207-000000.aaaaaa", "rc=0"])
+
+    def test_a_rig_without_a_phone_or_past_its_ttl_is_not(self):
+        self.rig("sceny.devices.20261207-000000.bbbbbb", 0)
+        self.rig("sceny.devices.20261207-000000.cccccc", 1, created_ago=600, ttl=60)
+        self.assertEqual(self.running(), ["rc=1"])
+
+    def test_up_asks_before_it_makes_anything(self):
+        with open(os.path.join(DEV, "rig")) as f:
+            up = f.read().split("cmd_up() {")[1].split("\n}\n")[0]
+        self.assertIn("((phone)) && phoned=$(rig_phone_running)", up)
+        self.assertLess(up.index("rig_phone_running"), up.index("rig_new_session_dir"))
+        self.assertLess(up.index("rig_phone_running"), up.index("rig_create_sandbox"))
+
+
 class ColdEnd(Bash, unittest.TestCase):
     """`dev/rig cold end` takes a cold rig back to warm (#535): the selftest's part for it."""
 
@@ -369,6 +445,119 @@ class Upgrade(Bash, unittest.TestCase):
             text = f.read()
         self.assertIn("upgrade) cmd_upgrade", text)
         self.assertIn("omarchy plugin update \"$RIG_PLUGIN_ID\" --yes", text)
+
+
+class CheckInstallsTheTree(Bash, unittest.TestCase):
+    """`dev/rig check` cold-installs the tree as it is now, not the package the last `sync` built."""
+
+    def test_check_runs_its_steps_through_rig_check_all(self):
+        with open(os.path.join(DEV, "rig")) as f:
+            text = f.read()
+        body = text[text.index("cmd_check() {"):text.index("cmd_ci() {")]
+        self.assertIn("rig_check_all", body)
+        self.assertNotIn("rig_check_cold_install", body)
+
+    def test_a_file_renamed_after_the_last_build_is_what_the_cold_install_sees(self):
+        src = os.path.join(self.tmp, "src")
+        os.makedirs(src)
+        subprocess.run(["git", "init", "-q", "-b", "main"], cwd=src, check=True, env=self.env)
+        for name, text in (("manifest.json", '{"id": "sceny.devices"}\n'), ("Old.qml", "old\n")):
+            with open(os.path.join(src, name), "w") as f:
+                f.write(text)
+        out = self.bash(self.session() + textwrap.dedent(f"""\
+            RIG_PLUGIN_SRC_ABS={src}
+            rig_build_package_repo >/dev/null 2>&1
+            mv {src}/Old.qml {src}/New.qml
+            rig_plugin_installed() {{ return 1; }}
+            for step in host_untouched lease shell_services_off manifest enable devices screenshot \\
+              hidden repeat_install disable remove; do eval "rig_check_$step() {{ :; }}"; done
+            rig_check_cold_install() {{ ls "$RIG_PKG_REPO" >"$RIG_SESSION/installed"; }}
+            rig_check_all >/dev/null 2>&1
+            cat "$RIG_SESSION/installed"
+            """))
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual(out.stdout.split(), ["New.qml", "manifest.json"])
+
+
+class EventualChecksKeepTheirEvidence(Bash, unittest.TestCase):
+    """A check that waits keeps every answer that changed and, when it fails, the shell's log."""
+
+    def run_check(self, condition, budget):
+        # Each pause moves bash's clock on by a second, so the attempts a budget holds do not
+        # depend on how fast the machine runs them.
+        return self.bash(self.session() + textwrap.dedent(f"""\
+            sleep() {{ SECONDS=$((SECONDS + 1)); }}
+            mkdir -p "$RIG_EVIDENCE"
+            printf 'qml: the shell line\\n' >"$RIG_LOGS/shell.log"
+            cond() {{ n=$(( $(cat "$RIG_SESSION/n" 2>/dev/null || echo 0) + 1 )); echo "$n" >"$RIG_SESSION/n"; {condition}; }}
+            rig_assert_eventually waits {budget} "it never came" cond >/dev/null 2>&1
+            printf 'status=%s\\n' "$?"
+            cat "$RIG_EVIDENCE/waits.log"
+            """))
+
+    def test_a_failure_keeps_each_new_answer_and_the_shell_log(self):
+        out = self.run_check(
+            'if ((n < 2)); then echo "Target not found"; else echo \'{"daemon":false}\'; fi; return 1', 10)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertIn("status=1", out.stdout)
+        self.assertEqual(out.stdout.count("Target not found"), 1)
+        self.assertIn('{"daemon":false}', out.stdout)
+        self.assertIn("still false after 10s", out.stdout)
+        self.assertIn("qml: the shell line", out.stdout)
+
+    def test_a_pass_keeps_the_answers_without_the_shell_log(self):
+        out = self.run_check('echo "answer $n"; ((n >= 2))', 10)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertIn("status=0", out.stdout)
+        self.assertIn("answer 2", out.stdout)
+        self.assertIn("pass after 2 attempt(s)", out.stdout)
+        self.assertNotIn("qml: the shell line", out.stdout)
+
+
+class ShellOutlivesTheCommandThatStartedIt(Bash, unittest.TestCase):
+    """`rig check` starts the shell again; a timeout that ends the check leaves it running."""
+
+    def test_a_timeout_that_kills_the_starting_group_leaves_the_shell(self):
+        stubs = os.path.join(self.tmp, "stubs")
+        pidfile = os.path.join(self.tmp, "shell.pid")
+        self.tool(stubs, "quickshell", f"#!/bin/bash\necho $$ >{pidfile}\nexec sleep 60\n")
+        self.tool(stubs, "omarchy-shell", "#!/bin/bash\necho ok\n")
+        script = os.path.join(self.tmp, "t.sh")
+        with open(script, "w") as f:
+            f.write(SOURCE + self.session() + textwrap.dedent("""\
+                OMARCHY_PATH=/usr/share/omarchy
+                rig_guard_nested_shell() { :; }
+                rig_start_shell >/dev/null 2>&1 || exit 3
+                echo started
+                sleep 30
+                """))
+        env = dict(self.env, PATH=stubs + os.pathsep + self.env["PATH"])
+        # The test kills the group itself: what `timeout` signals differs between coreutils.
+        proc = subprocess.Popen(["bash", script], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                text=True, env=env, start_new_session=True)
+        self.addCleanup(lambda: proc.poll() is None and os.killpg(proc.pid, signal.SIGKILL))
+        self.assertEqual(proc.stdout.readline().strip(), "started", proc.stderr.read() if proc.poll() else "")
+        deadline = time.monotonic() + 10
+        while not (os.path.exists(pidfile) and os.path.getsize(pidfile)) and time.monotonic() < deadline:
+            time.sleep(0.05)
+        with open(pidfile) as f:
+            pid = int(f.read())
+        self.addCleanup(lambda: subprocess.run(["kill", "-KILL", str(pid)], capture_output=True))
+        os.killpg(proc.pid, signal.SIGKILL)
+        proc.wait(timeout=10)
+        self.assertEqual(proc.returncode, -signal.SIGKILL)
+        time.sleep(0.5)
+        self.assertTrue(alive(pid), f"the shell {pid} ended with the group that started it")
+
+
+
+def alive(pid):
+    """True while pid runs; a zombie waiting for its reaper counts as ended."""
+    try:
+        with open(f"/proc/{pid}/stat") as f:
+            return f.read().rsplit(")", 1)[1].split()[0] != "Z"
+    except FileNotFoundError:
+        return False
 
 
 if __name__ == "__main__":

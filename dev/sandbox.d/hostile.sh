@@ -28,6 +28,9 @@ hostile_cleanup() {
   if [[ -n $HOSTILE_WORK && $HOSTILE_WORK == "$SB_STATE"/hostile/* ]]; then rm -rf -- "$HOSTILE_WORK"; fi
   HOSTILE_WORK=""
   SB_ID_LOG=""
+  local umbrella=$SB_UMBRELLA_LEASE
+  SB_UMBRELLA_LEASE=""
+  lease_give "$umbrella"
   store_lock_release
 }
 
@@ -432,6 +435,14 @@ cmd_hostile_test() {
   : >"$SB_ID_LOG"
   trap 'hostile_cleanup' EXIT
   trap 'hostile_cleanup; exit 130' INT TERM HUP
+  # One sandbox:selftest lease for the whole test, where an OOM kill is expected: its runs
+  # and sessions bind their containers to it, each at its own class's limit, and take none.
+  lease_take sandbox:selftest hostile-test || {
+    local rc=$?
+    fail "hostile-test: no sandbox:selftest lease from the allocator: $TAKEN_PUBLIC"
+    exit "$rc"
+  }
+  SB_UMBRELLA_LEASE=$TAKEN_LEASE
   local rand
   rand=$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')
 
@@ -497,10 +508,9 @@ PY
 
   if want memory; then
     say "3. a memory bomb (limit 1 GB)"
-    local saved_memory=$SB_MEMORY
-    SB_MEMORY=1g
+    SB_LIMIT_GIB=1
     hostile_run memory memory --steps tests
-    SB_MEMORY=$saved_memory
+    SB_LIMIT_GIB=""
   fi
   if want processes; then
     say "4. a fork bomb (limit $SB_PIDS processes)"
