@@ -77,8 +77,10 @@ Item {
       foreground: fold.foreground
       fontFamily: fold.fontFamily
     }
+    // The dot's room: a gap, the dot, and the chevron's gap again before the
+    // summary, so a marked folded header never runs the dot into its summary.
     Item {
-      Layout.preferredWidth: Style.space(10)
+      Layout.preferredWidth: foldDot.x + foldDot.width + Style.space(6)
       Layout.preferredHeight: fold.headerHeight
       Layout.alignment: Qt.AlignVCenter
       Rectangle {

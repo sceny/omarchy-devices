@@ -393,6 +393,12 @@ class ShippedQml(unittest.TestCase):
         found = header_problems(shipped_qml())
         self.assertEqual(found, [], "\n".join(found))
 
+    def test_the_problem_dot_leaves_a_gap_before_the_summary(self):
+        # #712: a fixed room the dot filled ran it into a folded header's summary.
+        self.assertRegex(blanked(TOGGLE),
+                         r"Layout\.preferredWidth:\s*foldDot\.x\s*\+\s*foldDot\.width\s*\+\s*Style\.space\(\d+\)",
+                         "FoldToggle.qml: the dot's room is not the dot's place, its width and a gap")
+
 
 class PlantedCases(unittest.TestCase):
     def plant(self, name, source):
