@@ -532,7 +532,8 @@ one only with the owner.
   as long as Android takes to hide it (`PLAYER_HIDE_MS`, 10 minutes; the
   player list still changes only when that is crossed, never on a seek),
   and a player with no track that is not playing (`Model.playerEmpty`;
-  one that had a track keeps its card between tracks).
+  one that had a track or played keeps its card between tracks and
+  through a seek).
   A device that comes back gets its notifications read again while no
   panel is open (`device-fix renotify`), so one dismissed there while its
   cancel was lost goes.

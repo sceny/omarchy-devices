@@ -1481,8 +1481,8 @@ function playerHidden(pausedSinceMs, nowMs) {
 
 // A player with no track that is not playing has nothing to show or to play
 // (#733: an app's media session it never used); Android shows no controls
-// for it. One that had a track keeps its card while the next one loads, so
-// nothing blinks on a track change.
+// for it. One that had a track or played keeps its card (while the next track
+// loads, or through a seek's pause), so nothing blinks.
 function playerEmpty(title, playing, hadTrack) {
   return !playing && !hadTrack && !String(title || "").trim()
 }

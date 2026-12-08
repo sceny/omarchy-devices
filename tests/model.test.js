@@ -1650,13 +1650,13 @@ test("players: one paused as long as Android hides it is hidden (#33); a seek's 
   assert.equal(M.playerHidden(1000, 1000 + 10 * 60000), true)
 })
 
-test("players: one with no track that does not play shows no card (#733); playing or once with a track, it does", () => {
+test("players: one with no track that does not play shows no card (#733); playing, or once it had a track or played, it does", () => {
   assert.equal(M.playerEmpty("", false, false), true, "never had a track")
   assert.equal(M.playerEmpty("  ", false, false), true, "a blank title")
   assert.equal(M.playerEmpty(undefined, false, false), true)
   assert.equal(M.playerEmpty("", true, false), false, "it plays")
   assert.equal(M.playerEmpty("Episode 12", false, false), false, "paused on a track")
-  assert.equal(M.playerEmpty("", false, true), false, "between two tracks")
+  assert.equal(M.playerEmpty("", false, true), false, "between two tracks, or a seek's pause of one that played")
 })
 
 test("features: notifications gone quiet (#95) need attention, with the remedies in order", () => {

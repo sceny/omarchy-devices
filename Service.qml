@@ -521,7 +521,7 @@ Item {
         var p = all[i]
         if (!p || !Model.isPhonePlayer(p.dbusName, p.identity, deviceName)) continue
         var name = String(p.dbusName)
-        if (String(p.trackTitle || "").trim()) hadTrack[name] = true
+        if (p.isPlaying || String(p.trackTitle || "").trim()) hadTrack[name] = true
         if (Model.playerHidden(pausedSince[name], Date.now()) || Model.playerEmpty(p.trackTitle, p.isPlaying, hadTrack[name])) continue
         out.push(p)
       }
@@ -566,8 +566,9 @@ Item {
   }
 
   // A player with no track has no card (Model.playerEmpty): it gets one when
-  // its first track or its playing arrives. Membership only: a player with a
-  // track stays in the list whatever its play state.
+  // its first track or its playing arrives. Membership only: a player that
+  // had a track or played stays in the list whatever its play state, so a
+  // seek's pause never takes its card away.
   property var hadTrack: ({})
   Instantiator {
     model: Mpris.players
