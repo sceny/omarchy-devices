@@ -666,6 +666,8 @@ test("settings status: each problem once, where its cause is; a device's line an
   const problems = M.settingsProblems(checks, [], [{ id: "p1", title: "Pixel 8", setup, rows: setup.features }])
   assert.deepEqual(problems.map(p => [p.where, p.key]), [["computer", "firewall"], ["p1", "health:mount"]], "an optional package missing is not a problem")
   assert.deepEqual([problems[1].label, problems[1].gateway, problems[1].affects], ["Gallery", "Storage link", ["gallery"]], "the item, its gateway, what it affects")
+  assert.deepEqual([problems[1].detail, problems[1].cause], ["Its storage did not open", "gone"], "a plain line; KDE Connect's own text only for Fix with AI")
+  assert.deepEqual([setup.features.find(r => r.key === "gallery").detail, setup.features.find(r => r.key === "gallery").cause], ["Its storage did not open", "gone"])
   assert.equal(M.settingsProblems(checks, ["firewall"], []).length, 0, "an ignored check is not either")
   // #734: this computer's line says what it stops, never a state word or ports;
   // the check's own words still go to Fix with AI.
@@ -1145,8 +1147,15 @@ test("screen and apps: each state's line, current step and actions", () => {
   assert.deepEqual([checking.line, acts(checking)], ["Checking…", []])
   const tools = M.screenSetup(M.demoScreen("tools"), phone, null)
   assert.deepEqual([step(tools), acts(tools)], ["tools", ["install"]])
+  assert.deepEqual([tools.line, tools.steps[0].text], ["Get this computer ready to show Pixel 8's screen, and its apps in windows", "Get this computer ready"])
   const pair = M.screenSetup(M.demoScreen("pair"), phone, null)
   assert.deepEqual([step(pair), acts(pair), pair.showQr], ["developer", ["pair", "check"], false])
+  assert.deepEqual([pair.line, pair.steps[0].text], ["Once Pixel 8 trusts this computer, its screen opens from the Screen shortcut", "This computer is ready"])
+  // Setup never names the tools (#736).
+  ;["tools", "pair", "seen", "off", "unauthorized", "away", "ready"].forEach(k => {
+    const s = M.screenSetup(M.demoScreen(k), phone, null)
+    assert.doesNotMatch([s.line].concat(s.steps.map(x => x.text)).join("\n"), /scrcpy|\badb\b/, k)
+  })
   assert.ok(pair.usbNote !== "", "older phones: the cable")
   const waiting = M.screenSetup(M.demoScreen("pair"), phone, { phase: "qr", qr: { size: 21, dark: [] } })
   assert.deepEqual([acts(waiting), waiting.showQr, waiting.pairingNote], [["stopPair", "check"], true, "Waiting for Pixel 8 to scan it…"])
@@ -1658,6 +1667,15 @@ test("players: one paused as long as Android hides it is hidden (#33); a seek's 
   assert.equal(M.playerHidden(1000, 1000 + 10 * 60000), true)
 })
 
+test("players: one with no track that does not play shows no card (#733); playing, or once it had a track or played, it does", () => {
+  assert.equal(M.playerEmpty("", false, false), true, "never had a track")
+  assert.equal(M.playerEmpty("  ", false, false), true, "a blank title")
+  assert.equal(M.playerEmpty(undefined, false, false), true)
+  assert.equal(M.playerEmpty("", true, false), false, "it plays")
+  assert.equal(M.playerEmpty("Episode 12", false, false), false, "paused on a track")
+  assert.equal(M.playerEmpty("", false, true), false, "between two tracks, or a seek's pause of one that played")
+})
+
 test("features: notifications gone quiet (#95) need attention, with the remedies in order", () => {
   const report = Object.assign(M.demoFeatures(), { notifications: { here: 0, device: 7 } })
   const row = M.featureRows(report, null, "Pixel 8").find(r => r.key === "notifications")
@@ -1937,6 +1955,15 @@ test("contacts: the list by letter, a search by name and by digits", () => {
   assert.equal(rows[0].photo, "", "no picture: the initial")
   assert.equal(M.contactRows(M.demoContacts("/x/picture.jpg"), "alex")[0].photo, "/x/picture.jpg",
     "a row carries its photo, so the list shows the face")
+})
+
+test("contacts: a new message finds the demo's people by name, one entry per number", () => {
+  const people = M.contactNumbers(M.demoContacts())
+  assert.equal(people.length, 8, "every number of the six demo cards")
+  assert.deepEqual(people.filter(p => p.name === "Sam Chen").map(p => p.number), ["+15145550142", "+15145550143"])
+  assert.deepEqual(people[0], { name: "Alex Rivera", number: "+15145550123" })
+  assert.deepEqual(M.contactNumbers([{ name: "No number", phones: [] }, { name: "Blank", phones: [{ value: "" }] }]), [])
+  assert.deepEqual(M.contactNumbers(null), [])
 })
 
 test("contacts: a card's rows, in order, each with what it offers", () => {

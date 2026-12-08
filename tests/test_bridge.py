@@ -2454,6 +2454,26 @@ class Screen(unittest.TestCase):
                                 os.path.join(bridge.OMARCHY_BIN, "omarchy-pkg-add"), "scrcpy", "android-tools", "android-udev"]],
                          "Omarchy's pkg add, as root, only what was shown; Avahi is Omarchy's already")
 
+    def test_the_card_names_what_one_package_needs(self):
+        saved = bridge.subprocess.run
+        def fake(cmd, **kw):
+            # Only android-udev is missing; pacman brings one more with it.
+            if cmd[:2] == ["pacman", "-Q"]:
+                return subprocess.CompletedProcess(cmd, 1 if cmd[2] == "android-udev" else 0, "", "")
+            if cmd[:2] == ["pacman", "-Sp"]:
+                return subprocess.CompletedProcess(cmd, 0, "android-udev 1.0\nlibexample 1.0", "")
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+        bridge.subprocess.run = fake
+        try:
+            screen = bridge.root_plan("screen")
+            ready = bridge.root_plan("ready", rules=[], ifaces=[], fw={"active": False})
+        finally:
+            bridge.subprocess.run = saved
+        for plan in (screen, ready):
+            self.assertIn("Those include what android-udev needs to run", plan["actions"])
+        self.assertEqual(bridge.dependencies_line(["scrcpy", "android-udev"]),
+                         "Those include what scrcpy, android-udev need to run")
+
     def start_daemon_with(self, unit_ok, running_after):
         ran, spawned = [], []
         saved = (bridge.subprocess.run, bridge.subprocess.Popen, bridge.daemon_running, bridge.bus, bridge.shutil.which, bridge.time.sleep, bridge.os.path.exists)

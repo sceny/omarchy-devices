@@ -887,22 +887,12 @@ Item {
             }
           }
 
-          Text {
-            Layout.fillWidth: true
-            visible: !!view.sms && view.sms.contactCount === 0 && !view.contactsAsk
-            textFormat: Text.PlainText
-            wrapMode: Text.WordWrap
-            text: "Contact names are not synced from the device yet, so search matches numbers. Allow contacts in its KDE Connect app to search by name."
-            color: view.dim
-            font.family: view.fontFamily
-            font.pixelSize: Style.font.caption
-          }
-
-          // The plugin can allow contacts itself (read over adb): the same
-          // Allow as the Contacts page, or the step left on the device.
+          // No names to search by: the plugin's own ask, the same Allow as
+          // the Contacts page, or the step left on the device. Without an ask
+          // (contacts turned off, a problem with its own card) nothing.
           RowLayout {
             Layout.fillWidth: true
-            visible: !!view.sms && view.sms.contactCount === 0 && !!view.contactsAsk
+            visible: !!view.sms && view.sms.peopleCount === 0 && !!view.contactsAsk
             spacing: Style.space(6)
             Text {
               Layout.fillWidth: true

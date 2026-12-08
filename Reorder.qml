@@ -26,12 +26,16 @@ Item {
   // The space between two items.
   property real gap: 0
   property real motion: 1
-  // An item's size along the axis. Unset: every item is the size of the one
-  // moving (rows). Tabs pass their own widths.
+  // An item's size along the axis. Unset: each item's size as it keeps it
+  // (`keepSize`, rows whose text wraps), else the size of the one moving.
+  // Tabs pass their own widths.
   property var extentOf: null
-  // A row's size, kept by the rows: for a step (arrows, keyboard) that
-  // starts without an item in hand.
-  property real itemSize: 0
+  // Each place's size, kept by its row (`keepSize`): a step (arrows,
+  // keyboard) starts without an item in hand, and rows differ in height.
+  property var sizes: ({})
+
+  function keepSize(i, size) { if (i >= 0) sizes[i] = size }
+  function sizeAt(i) { return sizes[i] !== undefined ? sizes[i] : movingExtent }
 
   // The item moving (-1: none), where it would land, its live offset.
   property int from: -1
@@ -48,7 +52,7 @@ Item {
 
   signal moved(int from, int to)
 
-  function extent(i) { return extentOf ? extentOf(i) : movingExtent }
+  function extent(i) { return extentOf ? extentOf(i) : sizeAt(i) }
 
   function begin(i, size) {
     glide.stop()
@@ -58,7 +62,7 @@ Item {
     offset = 0
     offsetX = 0
     offsetY = 0
-    movingExtent = size !== undefined ? size : (extentOf ? extentOf(i) : itemSize)
+    movingExtent = size !== undefined ? size : (extentOf ? extentOf(i) : (sizes[i] || 0))
   }
 
   // A drag moved the item by `off`: where it would land, by the middles of

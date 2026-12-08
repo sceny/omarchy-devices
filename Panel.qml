@@ -992,7 +992,7 @@ Panel {
     var st = phone ? phone.screenOf(String(id)) : null
     if (st) return { state: st.state, seen: st.seen === true, line: Model.screenSetup(st, phone.findDevice(id), null, true, false, false, "here").line }
     // This computer's checks not in yet (just started): still looking.
-    return screenInstalled || setupChecks.length === 0 ? null : { state: "tools", line: "Needs scrcpy and adb here" }
+    return screenInstalled || setupChecks.length === 0 ? null : { state: "tools", line: "This computer is not ready" }
   }
   // Every paired device's setup (Model.deviceSetup: items, features,
   // gateways), worked out once per change, closed or open, so the first
@@ -1055,8 +1055,8 @@ Panel {
   // it writes what setupById reads.
   onFeatureRowsByIdChanged: Qt.callLater(resolvePendingFeatures)
   // Fix with AI: what is wrong, and what the plugin's own fix did.
-  function aiProblem(r) { return { label: r.label, where: viewedKind(), detail: r.detail || (r.pending ? r.pending.text : ""), tried: r.pending ? r.pending.tried : "" } }
-  function aiProblemOf(p) { return { label: p.label + (p.gateway ? " via " + p.gateway : ""), where: p.whereKind || "", detail: p.facts || p.detail, tried: p.tried || "" } }
+  function aiProblem(r) { return { label: r.label, where: viewedKind(), detail: (r.detail || (r.pending ? r.pending.text : "")) + (r.cause ? ": " + r.cause : ""), tried: r.pending ? r.pending.tried : "" } }
+  function aiProblemOf(p) { return { label: p.label + (p.gateway ? " via " + p.gateway : ""), where: p.whereKind || "", detail: (p.facts || p.detail) + (p.cause ? ": " + p.cause : ""), tried: p.tried || "" } }
   function viewedKind() { return device ? Model.deviceNoun(device) : "device" }
   function fixWithAi(what, index) {
     if (!phone) return
@@ -3179,7 +3179,8 @@ Panel {
     function unreadOnly(): string { root.toggleUnreadOnly(); return JSON.stringify({ on: root.unreadOnly, shown: root.sms ? root.sms.shownThreads.count : 0 }) }
     function forgetLastThread(): string { root.persistSettings({ lastThread: {} }); return "ok" }
     // Demo: the demo device's features in a state, to look at what a section
-    // says ("ask", "stopped", "broke"; "" as set up). Kept until `live`.
+    // says ("ask", "stopped", "broke", "unmounted": its storage did not
+    // mount; "" as set up). Kept until `live`.
     function demoFeature(kind: string): string {
       if (!root.phone || !root.phone.demo || !root.device) return "demo only"
       root.phone.demoFeature = kind
@@ -3233,7 +3234,7 @@ Panel {
     }
     // Screen and apps on the viewed device: its page, as the device's row
     // would open it; what the page shows. demoScreen: a made-up state
-    // (tools, pair, off, unauthorized, away, ready; demo only).
+    // (tools, pair, off, unauthorized, away, ready, the default; demo only).
     function screen(): string { if (root.device) root.openScreenSetup(String(root.device.id)); return root.screenInfo() }
     function screenInfo(): string { return root.screenInfo() }
     // From anywhere on the viewed device (#119): its page, as its row would
@@ -3258,7 +3259,7 @@ Panel {
     }
     function demoScreen(kind: string): string {
       if (!root.phone || !root.phone.demo) return "demo only"
-      root.phone.demoScreenKind = kind || "pair"
+      root.phone.demoScreenKind = kind || "ready"
       if (root.device) root.phone.readScreen(String(root.device.id))
       return root.screenInfo()
     }
@@ -3612,7 +3613,7 @@ Panel {
     function glide(kind: string, pos: int, delta: int): string {
       var ok = settingsView.glideMove(kind, pos, delta)
       var o = settingsView.orderFor(kind)
-      return JSON.stringify({ ok: ok, from: o ? o.from : null, to: o ? o.to : null, count: o ? o.count : null, itemSize: o ? o.itemSize : null, extent: o ? o.movingExtent : null })
+      return JSON.stringify({ ok: ok, from: o ? o.from : null, to: o ? o.to : null, count: o ? o.count : null, sizes: o ? o.sizes : null, extent: o ? o.movingExtent : null })
     }
     // A tab dropped at another tab's place, as a drag would (checks the
     // order kept for devices without a tab).
@@ -3644,7 +3645,7 @@ Panel {
       if (!s) return "{}"
       return JSON.stringify({ active: s.active, ready: s.ready, threads: s.threads.count, unread: s.unreadCount,
         open: s.openThreadId, loaded: s.messages.count, hasMore: s.hasMore, loading: s.loading,
-        contacts: s.contactCount, error: s.lastError, composerFocused: messagesView ? messagesView.composerFocused : false,
+        contacts: s.peopleCount, error: s.lastError, composerFocused: messagesView ? messagesView.composerFocused : false,
         newMessage: messagesView && messagesView.newMode ? { to: messagesView.recipients.map(function(r) { return r.number }), typed: messagesView.toText, suggestions: messagesView.suggestions.length } : null,
         search: messagesView ? messagesView.searchText : "",
         threadCursor: messagesView ? messagesView.threadCursor : -1, messageCursor: messagesView ? messagesView.messageCursor : -1,
@@ -6450,12 +6451,12 @@ Panel {
                         Layout.fillWidth: true
                         textFormat: Text.PlainText
                         wrapMode: Text.WordWrap
-                        // What went wrong, in its own words: sshfs missing, a
-                        // mount left behind, or what KDE Connect said.
+                        // What went wrong, plainly: sshfs missing, or the
+                        // storage did not open. KDE Connect's own text is
+                        // plumbing; Fix with AI reads it.
                         text: root.photoInfo && root.photoInfo.missing === "sshfs"
                           ? "The gallery of " + Model.deviceLabel(root.device) + " needs sshfs on this computer"
-                          : root.photoInfo && root.photoInfo.dead ? root.photoInfo.error
-                          : "The gallery could not read " + Model.deviceLabel(root.device) + (root.photoInfo && root.photoInfo.error ? ": " + root.photoInfo.error : "")
+                          : "The gallery could not open the storage of " + Model.deviceLabel(root.device)
                         color: root.dim
                         font.family: root.fontFamily
                         font.pixelSize: Style.font.caption

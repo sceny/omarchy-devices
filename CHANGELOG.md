@@ -18,6 +18,8 @@ GitHub release with these notes.
 
 ### Fixes
 
+- [#737](https://github.com/sceny/omarchy-devices/issues/737) Settings: a row's description wraps to a second line instead of being cut mid-word (*For all devices*, the Apps row), and a taller row still glides to the right place when moved.
+- [#733](https://github.com/sceny/omarchy-devices/issues/733) Now playing shows no card for an app's player that has no track and is not playing (the app's name twice, a play button with nothing to play). It shows as soon as the player has a track or plays.
 - Pairing the screen with a QR code connects even when the phone takes a few seconds to trust this computer: the connect is made again until adb holds the phone, and a pairing that never connects says so instead of reading as done.
 
 ## 1.0.0 — 2026-12-07
