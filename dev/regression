@@ -22,7 +22,9 @@ the sandbox's summary.json, the rig's summary.txt, the script's features.tsv
 and, when configured, the marketplace check's reports. A row nothing measured
 is "not yet", never a pass. A "look" row is a screenshot a person judges; it is
 counted in the record and does not change the status. Open issues labelled
-needs-owner-setup are listed for the owner and do not change the status.
+needs-owner-setup are listed for the owner and do not change the status; they
+are read here, on the host (never in the sandbox), through gh, or through
+GitHub's public API without a token when gh has no login.
 
 Exit status: 0 when every row passes; 1 when a row fails or the run left no
 evidence; 2 when no row fails but some are not yet checked.
@@ -41,6 +43,8 @@ import re
 import shutil
 import subprocess
 import sys
+import urllib.parse
+import urllib.request
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -242,14 +246,28 @@ def planted_row():
 
 
 def owner_issues(repo, path):
-    """The open owner-setup issues, or (None, reason) when they cannot be listed."""
+    """The open owner-setup issues, or (None, reason) when they cannot be listed.
+
+    gh first; a host whose gh has no login reads the public repository's issues
+    from GitHub's API without a token, as the counting-review check does."""
     if path:
         return json.loads(path.read_text()), None
     done = gh("issue", "list", "--repo", repo, "--label", OWNER_LABEL,
               "--state", "open", "--json", "number,title,url")
-    if done.returncode != 0:
-        return None, done.stderr.strip()
-    return json.loads(done.stdout), None
+    if done.returncode == 0:
+        return json.loads(done.stdout), None
+    reason = f"gh: {' '.join(done.stderr.split()) or f'exit {done.returncode}'}"
+    api = os.environ.get("GITHUB_API_URL", "https://api.github.com").rstrip("/")
+    query = urllib.parse.urlencode({"labels": OWNER_LABEL, "state": "open", "per_page": 100})
+    request = urllib.request.Request(f"{api}/repos/{repo}/issues?{query}", headers={
+        "Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28"})
+    try:
+        with urllib.request.urlopen(request, timeout=30) as response:
+            listed = json.load(response)
+    except (OSError, ValueError) as error:
+        return None, f"{reason}; GitHub's API without a token: {error}"
+    return [{"number": issue["number"], "title": issue["title"], "url": issue["html_url"]}
+            for issue in listed if "pull_request" not in issue], None
 
 
 def marketplace_rows(repo, sha, out):
