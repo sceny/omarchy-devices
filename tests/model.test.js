@@ -667,6 +667,16 @@ test("settings status: each problem once, where its cause is; a device's line an
   assert.deepEqual(problems.map(p => [p.where, p.key]), [["computer", "firewall"], ["p1", "health:mount"]], "an optional package missing is not a problem")
   assert.deepEqual([problems[1].label, problems[1].gateway, problems[1].affects], ["Gallery", "Storage link", ["gallery"]], "the item, its gateway, what it affects")
   assert.equal(M.settingsProblems(checks, ["firewall"], []).length, 0, "an ignored check is not either")
+  // #734: this computer's line says what it stops, never a state word or ports;
+  // the check's own words still go to Fix with AI.
+  const fw = M.settingsProblems([{ key: "firewall", ok: false, status: "Closed", detail: "Ports 1714:1764 are closed; allow them from 192.168.1.0/24" }], [], [])[0]
+  assert.equal(fw.detail, "Your devices cannot reach this computer")
+  assert.equal(fw.facts, "Closed: Ports 1714:1764 are closed; allow them from 192.168.1.0/24")
+  const stopped = M.settingsProblems([{ key: "installed", ok: true }, { key: "running", ok: false, status: "Stopped", detail: "It starts at login; it is not running now" }], [], [])[0]
+  assert.deepEqual([stopped.key, stopped.detail], ["kdeconnect", "Your devices cannot connect to this computer"])
+  const other = M.settingsProblems([{ key: "something", ok: false, status: "Off", detail: "Turn it on" }], [], [])
+  assert.deepEqual(other, [], "a check outside this computer's list is not one of its problems")
+  assert.equal(M.checkProblemLine({ key: "new", status: "Off", detail: "Turn it on" }), "Turn it on", "an unknown check: its detail, without its state word")
   assert.equal(M.problemsLine(problems), "2 things need you")
   assert.equal(M.problemsLine([]), "", "all well: nothing is said")
   const list = M.devicesListRows(snap(phone()), M.readSettings({}), 15)
