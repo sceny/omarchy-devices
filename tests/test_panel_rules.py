@@ -400,6 +400,30 @@ class ShippedQml(unittest.TestCase):
                          "FoldToggle.qml: the dot's room is not the dot's place, its width and a gap")
 
 
+class AFixThatRunsByItselfSaysNothing(unittest.TestCase):
+    """#731: a quiet run (Model.AUTO_FIXES, the daemon's start) that failed
+    toasted over the page, then its problem's card said it again."""
+
+    def setUp(self):
+        with open(os.path.join(ROOT, "Service.qml")) as f:
+            self.text = code_only(f.read())
+
+    def test_runsteps_hands_quiet_to_every_step_as_silent(self):
+        start = self.text.index("function runSteps(")
+        body = self.text[start:match_close(self.text, self.text.index("{", start))]
+        self.assertRegex(body, r"actionComponent\.createObject\([^)]*\bsilent:\s*quiet\s*===\s*true",
+                         "Service.qml: runSteps does not pass quiet to its steps as silent")
+
+    def test_a_silent_step_returns_before_any_report(self):
+        start = self.text.index("id: actionComponent")
+        finish = self.text.index("function finish()", start)
+        body = self.text[finish:match_close(self.text, self.text.index("{", finish))]
+        silent = re.search(r"if\s*\(proc\.silent\)\s*\{[^}]*\breturn\b", body)
+        self.assertIsNotNone(silent, "Service.qml: the action's finish has no early return for a silent run")
+        self.assertNotIn("root.report(", body[:silent.start()],
+                         "Service.qml: the action's finish reports before a silent run returns")
+
+
 class PlantedCases(unittest.TestCase):
     def plant(self, name, source):
         folder = tempfile.mkdtemp()
