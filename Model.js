@@ -2721,7 +2721,7 @@ function screenSetup(status, device, pairing, docked, fitTile, waiting, appSound
   var samsung = isSamsung(device)
   var phase = pairing ? String(pairing.phase || "") : ""
   var steps = [
-    { key: "tools", text: "scrcpy and adb on this computer", done: tools.ok === true },
+    { key: "tools", text: tools.ok === true ? "This computer is ready" : "Get this computer ready", done: tools.ok === true },
     { key: "developer", done: trusted || seen,
       text: "On " + name + ", turn on Developer options: " + (samsung ? "Settings › About phone › Software information" : "Settings › About phone")
         + " › tap Build number seven times (it asks for your PIN)" },
@@ -2740,9 +2740,9 @@ function screenSetup(status, device, pairing, docked, fitTile, waiting, appSound
 
   var line = {
     checking: "Checking…",
-    tools: "Install scrcpy and adb to see " + name + "'s screen, and open its apps in windows, here",
+    tools: "Get this computer ready to show " + name + "'s screen, and its apps in windows",
     pair: seen ? "Wireless debugging is on: scan the code with " + name
-      : "Once, " + name + " trusts this computer: then its screen opens from the Screen shortcut",
+      : "Once " + name + " trusts this computer, its screen opens from the Screen shortcut",
     off: seen ? "Wireless debugging is on, but " + name + " does not know this computer any more: scan the code again"
       : "Wireless debugging is off on " + name + ": it turns off when " + name + " restarts",
     unauthorized: "On " + name + ", allow USB debugging (tick Always allow from this computer)",

@@ -1304,7 +1304,7 @@ Item {
   property bool screenThenFit: false       // tiled: its tile takes the device's width (experimental)
   property bool screenThenStretch: false   // its picture fills its window
   property var screenThenApp: null         // an app to open once read, instead of the screen ({ package, name, sound, pop })
-  property string demoScreenKind: "pair"
+  property string demoScreenKind: "ready"   // the demo phone is set up, as its main page shows
   signal screenSetupNeeded(string id, var app)
   // Its window is there (a place: the panel closes), or it did not open.
   signal screenOpened(string id)

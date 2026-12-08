@@ -992,7 +992,7 @@ Panel {
     var st = phone ? phone.screenOf(String(id)) : null
     if (st) return { state: st.state, seen: st.seen === true, line: Model.screenSetup(st, phone.findDevice(id), null, true, false, false, "here").line }
     // This computer's checks not in yet (just started): still looking.
-    return screenInstalled || setupChecks.length === 0 ? null : { state: "tools", line: "Needs scrcpy and adb here" }
+    return screenInstalled || setupChecks.length === 0 ? null : { state: "tools", line: "This computer is not ready" }
   }
   // Every paired device's setup (Model.deviceSetup: items, features,
   // gateways), worked out once per change, closed or open, so the first
@@ -3234,7 +3234,7 @@ Panel {
     }
     // Screen and apps on the viewed device: its page, as the device's row
     // would open it; what the page shows. demoScreen: a made-up state
-    // (tools, pair, off, unauthorized, away, ready; demo only).
+    // (tools, pair, off, unauthorized, away, ready, the default; demo only).
     function screen(): string { if (root.device) root.openScreenSetup(String(root.device.id)); return root.screenInfo() }
     function screenInfo(): string { return root.screenInfo() }
     // From anywhere on the viewed device (#119): its page, as its row would
@@ -3259,7 +3259,7 @@ Panel {
     }
     function demoScreen(kind: string): string {
       if (!root.phone || !root.phone.demo) return "demo only"
-      root.phone.demoScreenKind = kind || "pair"
+      root.phone.demoScreenKind = kind || "ready"
       if (root.device) root.phone.readScreen(String(root.device.id))
       return root.screenInfo()
     }
