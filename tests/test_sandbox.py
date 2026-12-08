@@ -576,6 +576,82 @@ class DevStartLease(DevStartWait):
         self.assertEqual(self.allocator(), [])
 
 
+class DevPullKeepsWhatDidNotComeBack(unittest.TestCase):
+    """`dev pull` empties the session's /out only once every picture came back. With two
+    sessions holding the shared cap the pictures' helper lease is refused: the pull exits
+    1, says so in SKIPPED.txt, and the next pull finds the pictures still there."""
+
+    HARNESS = r"""
+source "$SANDBOX" help >/dev/null
+store_lock_acquire() { :; }
+store_lock_release() { :; }
+clear_stale_runs() { :; }
+dev_exec() { echo "exec $*" >>"$WORK/log"; }
+# The session's tar of /out: the one call dev_pull makes through env -i.
+env() { [[ "$*" == *" exec "*"tar -C /out -cf - ."* ]] && tar -C "$WORK/session-out" -cf - . && return; command env "$@"; }
+[[ $REENCODE == real ]] || reencode_pngs() { echo "reencode $*" >>"$WORK/log"; [[ $REENCODE == ok ]]; }
+DEV_NAME=sceny-sandbox-dev-0a1b2c3d DEV_PROFILE=devices
+dev_pull --out "$WORK/pulled"
+"""
+
+    # Two sessions hold the shared cap: the helper's lease waits out its limit.
+    MACHINE_HOST = r"""#!/bin/bash
+echo "$*" >>"$WORK/mh"
+[[ $1 == lease && $2 == acquire ]] || exit 0
+echo "machine-host: expired: memory" >&2
+exit 75
+"""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.work = self.tmp.name
+        open(os.path.join(self.work, "log"), "w").close()
+        self.mh = os.path.join(self.work, "machine-host")
+        with open(self.mh, "w") as f:
+            f.write(self.MACHINE_HOST)
+        os.chmod(self.mh, 0o755)
+        shots = os.path.join(self.work, "session-out", "screenshots")
+        os.makedirs(shots)
+        raw = b"\x00\xff\x00\x00"
+        ihdr = struct.pack(">IIBBBBB", 1, 1, 8, 2, 0, 0, 0)
+        chunk = lambda t, d: struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d))
+        with open(os.path.join(shots, "panel.png"), "wb") as f:
+            f.write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b""))
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def pull(self, reencode):
+        env = {"SANDBOX_MACHINE_HOST": self.mh, "PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": self.work, "SANDBOX": SANDBOX,
+               "WORK": self.work, "SANDBOX_STATE": os.path.join(self.work, "state"), "REENCODE": reencode}
+        os.makedirs(env["SANDBOX_STATE"], exist_ok=True)
+        r = subprocess.run(["bash", "-c", self.HARNESS], capture_output=True, text=True, timeout=120, env=env)
+        with open(os.path.join(self.work, "log")) as f:
+            return r, f.read().splitlines()
+
+    def test_a_refused_picture_lease_keeps_the_sessions_out(self):
+        r, log = self.pull("real")
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertNotIn("clear", " ".join(log), "the session's /out was emptied")
+        self.assertIn("the session's /out is kept", r.stderr)
+        with open(os.path.join(self.work, "pulled", "SKIPPED.txt")) as f:
+            self.assertIn("dev: pictures not re-encoded (no memory lease)", f.read())
+        with open(os.path.join(self.work, "mh")) as f:
+            self.assertIn("--class sandbox:helper --workload pictures dev", f.read())
+
+    def test_pictures_not_all_read_back_keep_the_sessions_out(self):
+        r, log = self.pull("fails")
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertTrue(any(line.startswith("reencode dev ") for line in log), log)
+        self.assertNotIn("clear", " ".join(log))
+
+    def test_everything_back_empties_the_sessions_out(self):
+        r, log = self.pull("ok")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("exec sceny-sandbox-dev-0a1b2c3d 60 /opt/devside.sh clear", log)
+        self.assertIn("the session's /out is empty again", r.stderr)
+
+
 class EveryContainerIsLeased(unittest.TestCase):
     """Each podman container in sandbox.slice is bound to a lease, and its memory is the
     lease's: the allocator records a kill in a container it does not know as `unleased`."""

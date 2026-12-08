@@ -1026,7 +1026,7 @@ run_unit() {
       fail "$unit: $UNIT_NOTE"
     fi
     rm -f -- "$tarfile"
-    reencode_pngs "$unit" "$out"
+    reencode_pngs "$unit" "$out" || true
   fi
   rm -f -- "$tarfile"
   [[ $UNIT_OOM == true ]] && UNIT_NOTE="${UNIT_NOTE:+$UNIT_NOTE; }killed for memory"
@@ -1038,7 +1038,7 @@ run_unit() {
 # a second container that has nothing else in it (develop's image and
 # dev/sandbox.d/reencode.py: no contributor code, no network, no device); only
 # that copy is read onto the host. A picture that does not come back is listed
-# in SKIPPED.txt.
+# in SKIPPED.txt, and the status is 1.
 reencode_pngs() { # <unit> <out> [dest dir, default <out>/<unit>] [seconds, default 120]
   local unit=$1 out=$2 dest=${3:-$2/$1} secs=${4:-120}
   local png="$SB_RUN_DIR/png" tarfile="$SB_RUN_DIR/png-out.tar" id rc=0
@@ -1047,7 +1047,7 @@ reencode_pngs() { # <unit> <out> [dest dir, default <out>/<unit>] [seconds, defa
     warn "$unit: its pictures were not re-encoded (no lease: $TAKEN_PUBLIC)"
     printf '%s: pictures not re-encoded (no memory lease)\n' "$unit" >>"$out/SKIPPED.txt"
     rm -rf -- "$png"
-    return 0
+    return 1
   }
   local mem lease=$HELPER_LEASE bind=$HELPER_BIND
   mem=$(mem_of "$HELPER_GIB")
@@ -1084,6 +1084,7 @@ reencode_pngs() { # <unit> <out> [dest dir, default <out>/<unit>] [seconds, defa
   read_result "$tarfile" "$dest" "$out" "$unit" --only-png --expect "$png" >/dev/null || rc=$?
   ((rc == 0)) || warn "$unit: its pictures were not all read back (see SKIPPED.txt)"
   rm -rf -- "$tarfile" "$png"
+  ((rc == 0))
 }
 
 # The units each step runs, in order, for a repository. A repository's tests
@@ -1741,7 +1742,10 @@ dev_pull() {
     done
   fi
   frames=$(find "$SB_RUN_DIR/png" -type f | wc -l)
-  reencode_pngs dev "$out" "$out" $((120 + frames * 2 > 900 ? 900 : 120 + frames * 2))
+  # The session's /out is emptied only once every picture and recording came back: a
+  # helper refused its lease (two sessions hold the shared cap) leaves them for the next pull.
+  local back=1
+  reencode_pngs dev "$out" "$out" $((120 + frames * 2 > 900 ? 900 : 120 + frames * 2)) || back=0
   if [[ -d $out/rec ]]; then
     local rdir name fps
     for rdir in "$out"/rec/*/; do
@@ -1749,14 +1753,19 @@ dev_pull() {
       name=$(basename -- "$rdir")
       fps=$(head -c 8 "$rdir/fps" 2>/dev/null | tr -d '\n')
       [[ $fps =~ ^([1-9]|10)$ ]] || fps=5
-      dev_assemble "$name" "$rdir" "$fps" "$out"
+      dev_assemble "$name" "$rdir" "$fps" "$out" || back=0
       ((keep == 1)) || rm -rf -- "$rdir"
     done
     ((keep == 1)) || rmdir "$out/rec" 2>/dev/null
   fi
-  dev_exec "$DEV_NAME" 60 /opt/devside.sh clear >/dev/null
+  ((back == 1)) && dev_exec "$DEV_NAME" 60 /opt/devside.sh clear >/dev/null
   run_cleanup
   trap - EXIT INT TERM HUP
+  if ((back == 0)); then
+    warn "dev pull: not everything came back (see $out/SKIPPED.txt); the session's /out is kept: pull again"
+    printf '%s\n' "$out"
+    return 1
+  fi
   ok "pulled into $out (the session's /out is empty again)"
   printf '%s\n' "$out"
 }
@@ -1765,7 +1774,7 @@ dev_pull() {
 # WebM in a container that has nothing else in it; the host takes only a file
 # that starts as WebM and is not too large.
 dev_assemble() {
-  local name=$1 frames=$2 fps=$3 out=$4 id tarfile="$SB_RUN_DIR/video.tar" rc=0
+  local name=$1 frames=$2 fps=$3 out=$4 id tarfile="$SB_RUN_DIR/video.tar" rc=0 built=1
   # The name is the session's; it goes into --mount, where "," and "=" would add options.
   if [[ ! $name =~ ^[A-Za-z0-9._-]{1,64}$ || $name == .* ]]; then
     printf "recording '%s': not assembled: the name is not letters, digits, '.', '_' and '-'\n" "$name" >>"$out/SKIPPED.txt"
@@ -1778,7 +1787,8 @@ dev_assemble() {
   }
   helper_lease "recording $name" 4 || {
     warn "recording $name: not built (no lease: $TAKEN_PUBLIC)"
-    return 0
+    printf 'recording %s: not built (no memory lease)\n' "$name" >>"$out/SKIPPED.txt"
+    return 1
   }
   local mem lease=$HELPER_LEASE bind=$HELPER_BIND
   mem=$(mem_of "$HELPER_GIB")
@@ -1825,8 +1835,10 @@ dev_assemble() {
     fi
   else
     warn "recording $name: no video came back (see SKIPPED.txt)"
+    built=0
   fi
   rm -rf -- "$tarfile" "$dest"
+  ((built == 1))
 }
 
 dev_status() {
