@@ -15,6 +15,7 @@ GitHub release with these notes.
 ### Security
 
 - Copy code marks the sign-in code it copies as sensitive (`wl-copy --sensitive`, the hint a password manager gives), so Omarchy's clipboard history does not keep it on disk. The contact name copied for the contacts app's search is marked the same way. A copy you make yourself (a message, a contact detail, a selection) stays an ordinary copy.
+- [#768](https://github.com/sceny/omarchy-devices/issues/768) A copy out of a device's storage (Save to Pictures, opening or copying a gallery item) reads only inside that device's own mounted storage, and nothing when it is not mounted. Save copies at most 4 GB per file and the opened copies at most 2 GB, refused while reading; a copy that fails part way leaves nothing behind, and a saved file gets its name only once it is complete.
 
 ### Fixes
 

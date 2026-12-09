@@ -5,6 +5,7 @@ naming of fetched attachments, and which D-Bus call each send makes (with the
 bus replaced, so nothing reaches a device). All data is made up.
 """
 
+import ast
 import contextlib
 import errno
 import io
@@ -169,7 +170,8 @@ class OsdLine(unittest.TestCase):
             saved = bridge.pictures_dir
             bridge.pictures_dir = lambda: os.path.join(d, "Pictures")
             try:
-                text, _, osd = self.said(True, [src, "Pixel 8"], run=bridge.save_file).partition(bridge.OSD_MARK)
+                with mock.patch.object(bridge, "device_storage_root", lambda device_id: d):
+                    text, _, osd = self.said(True, ["dev", src, "Pixel 8"], run=bridge.save_file).partition(bridge.OSD_MARK)
             finally:
                 bridge.pictures_dir = saved
         self.assertIn("IMG_1", text)
@@ -1049,7 +1051,8 @@ class PhotoCacheAndSave(unittest.TestCase):
                 bridge.state_dir = saved
 
     def test_a_saved_photo_keeps_its_date_and_is_saved_once(self):
-        with tempfile.TemporaryDirectory() as d:
+        with tempfile.TemporaryDirectory() as d, \
+                mock.patch.object(bridge, "device_storage_root", lambda device_id: d):
             saved = bridge.pictures_dir
             bridge.pictures_dir = lambda: os.path.join(d, "Pictures")
             try:
@@ -1057,14 +1060,14 @@ class PhotoCacheAndSave(unittest.TestCase):
                 open(src, "w").write("x")
                 os.utime(src, (1000, 1000))
                 with contextlib.redirect_stdout(open(os.devnull, "w")):
-                    self.assertEqual(bridge.save_file(src, "Pixel 8"), bridge.EXIT_OK)
-                    self.assertEqual(bridge.save_file(src, "Pixel 8"), bridge.EXIT_OK)
+                    self.assertEqual(bridge.save_file("dev", src, "Pixel 8"), bridge.EXIT_OK)
+                    self.assertEqual(bridge.save_file("dev", src, "Pixel 8"), bridge.EXIT_OK)
                 folder = os.path.join(d, "Pictures", "Pixel 8")
                 self.assertEqual(os.listdir(folder), ["IMG_1.jpg"], "the same file is not saved twice")
                 self.assertEqual(os.path.getmtime(os.path.join(folder, "IMG_1.jpg")), 1000, "with its own date")
                 open(src, "w").write("another")
                 with contextlib.redirect_stdout(open(os.devnull, "w")):
-                    bridge.save_file(src, "Pixel 8")
+                    bridge.save_file("dev", src, "Pixel 8")
                 self.assertEqual(sorted(os.listdir(folder)), ["IMG_1 (2).jpg", "IMG_1.jpg"], "another file beside it")
             finally:
                 bridge.pictures_dir = saved
@@ -1434,6 +1437,10 @@ class OpenFromDevice(unittest.TestCase):
         patch = mock.patch.object(bridge, "storage_child", lambda args, **kw: bridge.storage_run(args))
         patch.start()
         self.addCleanup(patch.stop)
+        # The device's mount is the temporary folder each test works in.
+        mount = mock.patch.object(bridge, "device_storage_root", lambda device_id: tempfile.gettempdir())
+        mount.start()
+        self.addCleanup(mount.stop)
 
 
     def test_copied_once_and_again_when_changed(self):
@@ -1443,17 +1450,17 @@ class OpenFromDevice(unittest.TestCase):
             os.utime(src, (1000, 1000))
             cache = os.path.join(d, "cache")
             os.makedirs(cache)
-            first = bridge.local_copy(src, cache)
+            first = bridge.local_copy(src, d, cache)
             self.assertEqual(os.path.basename(first), "VID_1.mp4", "under its own name")
             self.assertEqual(open(first).read(), "abc")
             self.assertEqual(os.path.getmtime(first), 1000)
             os.utime(first, (1000, 1000))
             open(first, "w").write("xyz")  # same size: taken as the same file
             os.utime(first, (1000, 1000))
-            self.assertEqual(open(bridge.local_copy(src, cache)).read(), "xyz", "not copied again")
+            self.assertEqual(open(bridge.local_copy(src, d, cache)).read(), "xyz", "not copied again")
             open(src, "w").write("abcd")
             os.utime(src, (2000, 2000))
-            self.assertEqual(open(bridge.local_copy(src, cache)).read(), "abcd", "copied again once it changed")
+            self.assertEqual(open(bridge.local_copy(src, d, cache)).read(), "abcd", "copied again once it changed")
 
     def test_a_link_to_a_file_of_this_computer_is_refused(self):
         with tempfile.TemporaryDirectory() as d:
@@ -1466,7 +1473,7 @@ class OpenFromDevice(unittest.TestCase):
             cache = os.path.join(d, "cache")
             os.makedirs(cache)
             with self.assertRaises(OSError):
-                bridge.local_copy(link, cache, root=mount)
+                bridge.local_copy(link, mount, cache)
             self.assertEqual(os.listdir(cache), [], "nothing written")
 
     def test_a_folder_that_leaves_the_mount_is_refused(self):
@@ -1480,7 +1487,7 @@ class OpenFromDevice(unittest.TestCase):
             cache = os.path.join(d, "cache")
             os.makedirs(cache)
             with self.assertRaises(OSError):
-                bridge.local_copy(os.path.join(mount, "DCIM", "a.mp4"), cache, root=mount)
+                bridge.local_copy(os.path.join(mount, "DCIM", "a.mp4"), mount, cache)
             self.assertEqual(os.listdir(cache), [])
 
     def test_a_folder_swapped_for_a_link_after_the_check_is_refused(self):
@@ -1503,7 +1510,7 @@ class OpenFromDevice(unittest.TestCase):
             bridge.os.open = swap_then_open
             try:
                 with self.assertRaises(OSError) as raised:
-                    bridge.local_copy(os.path.join(mount, "DCIM", "a.mp4"), cache, root=mount)
+                    bridge.local_copy(os.path.join(mount, "DCIM", "a.mp4"), mount, cache)
             finally:
                 bridge.os.open = real
             self.assertEqual(raised.exception.errno, errno.EXDEV)
@@ -1516,9 +1523,9 @@ class OpenFromDevice(unittest.TestCase):
             cache = os.path.join(d, "cache")
             os.makedirs(cache)
             with self.assertRaises(OSError):
-                bridge.local_copy(src, cache, limit=99)
+                bridge.local_copy(src, d, cache, limit=99)
             self.assertEqual(os.listdir(cache), [], "nothing written")
-            self.assertTrue(os.path.exists(bridge.local_copy(src, cache, limit=100)))
+            self.assertTrue(os.path.exists(bridge.local_copy(src, d, cache, limit=100)))
 
     def test_a_file_that_grows_while_copied_stops_at_the_limit(self):
         with tempfile.TemporaryDirectory() as d:
@@ -1535,7 +1542,7 @@ class OpenFromDevice(unittest.TestCase):
             bridge.os.fstat = small
             try:
                 with self.assertRaises(OSError):
-                    bridge.local_copy(src, cache, limit=8)
+                    bridge.local_copy(src, d, cache, limit=8)
             finally:
                 bridge.os.fstat = real
             folder = [os.path.join(cache, f) for f in os.listdir(cache)]
@@ -1548,7 +1555,7 @@ class OpenFromDevice(unittest.TestCase):
             cache = os.path.join(d, "cache")
             os.makedirs(cache)
             with self.assertRaises(OSError):
-                bridge.local_copy(fifo, cache)
+                bridge.local_copy(fifo, d, cache)
 
     def test_the_cache_drops_the_oldest(self):
         with tempfile.TemporaryDirectory() as d:
@@ -1557,8 +1564,8 @@ class OpenFromDevice(unittest.TestCase):
             for i, name in enumerate(["a.mp4", "b.mp4", "c.mp4"]):
                 src = os.path.join(d, name)
                 open(src, "w").write("x" * 10)
-                bridge.local_copy(src, cache, limit=25)
-                folder = os.path.dirname(bridge.local_copy(src, cache, limit=25))
+                bridge.local_copy(src, d, cache, limit=25)
+                folder = os.path.dirname(bridge.local_copy(src, d, cache, limit=25))
                 os.utime(folder, (1000 + i, 1000 + i))
             bridge.trim_cache(cache, 25)
             left = sorted(f for folder in os.listdir(cache) for f in os.listdir(os.path.join(cache, folder)))
@@ -1573,7 +1580,7 @@ class OpenFromDevice(unittest.TestCase):
             bridge.default_app = lambda path: object()
             ran = []
             try:
-                self.assertEqual(bridge.open_file(src, launch=ran.append, local=True), bridge.EXIT_OK)
+                self.assertEqual(bridge.open_file(src, launch=ran.append, local="dev"), bridge.EXIT_OK)
             finally:
                 bridge.state_dir, bridge.default_app = saved
             self.assertEqual(ran[0][:4], ["uwsm-app", "--", "gio", "open"])
@@ -1615,12 +1622,12 @@ class StorageChild(unittest.TestCase):
             pictures = os.path.join(d, "Pictures")
             os.makedirs(pictures)
             with mock.patch.dict(os.environ, {"XDG_CACHE_HOME": os.path.join(d, "cache")}):
-                copy = bridge.storage_child(["open", src])
+                copy = bridge.storage_child(["open", d, src])
                 self.assertTrue(copy.startswith(os.path.join(d, "cache")), "in the cache")
                 self.assertEqual(open(copy).read(), "abc")
-                saved = bridge.storage_child(["save", src, pictures])
+                saved = bridge.storage_child(["save", d, src, pictures])
                 self.assertEqual(saved, os.path.join(pictures, "VID_1.mp4"))
-                self.assertIsNone(bridge.storage_child(["save", src, pictures]), "saved once")
+                self.assertIsNone(bridge.storage_child(["save", d, src, pictures]), "saved once")
 
     def test_nothing_reads_the_storage_in_the_bridge_own_process(self):
         def reads(*args, **kwargs):
@@ -1635,13 +1642,13 @@ class StorageChild(unittest.TestCase):
                 mock.patch.object(bridge, "open_in_storage", reads), \
                 mock.patch.object(bridge, "local_copy", reads), \
                 mock.patch.object(bridge, "save_copy", reads), \
-                mock.patch.object(bridge, "storage_root", reads), \
+                mock.patch.object(bridge, "device_storage_root", lambda device_id: "/run/user/1/kdeconnect/dev"), \
                 mock.patch.object(bridge, "storage_child", stalled), \
                 mock.patch.object(bridge, "pictures_dir", lambda: os.path.join(d, "Pictures")), \
                 contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
-            self.assertEqual(bridge.open_file(path, launch=reads, local=True), bridge.EXIT_FAILED)
-            self.assertEqual(bridge.copy_file(path, local=True, run=reads), bridge.EXIT_FAILED)
-            self.assertEqual(bridge.save_file(path, "Pixel 8"), bridge.EXIT_FAILED)
+            self.assertEqual(bridge.open_file(path, launch=reads, local="dev"), bridge.EXIT_FAILED)
+            self.assertEqual(bridge.copy_file(path, local="dev", run=reads), bridge.EXIT_FAILED)
+            self.assertEqual(bridge.save_file("dev", path, "Pixel 8"), bridge.EXIT_FAILED)
         self.assertEqual(asked, ["open", "open", "save"])
 
 
@@ -1655,6 +1662,10 @@ class OpenPicturesSafely(unittest.TestCase):
         patch = mock.patch.object(bridge, "storage_child", lambda args, **kw: bridge.storage_run(args))
         patch.start()
         self.addCleanup(patch.stop)
+        # The device's mount is the temporary folder each test works in.
+        mount = mock.patch.object(bridge, "device_storage_root", lambda device_id: tempfile.gettempdir())
+        mount.start()
+        self.addCleanup(mount.stop)
 
 
     @unittest.skipUnless(has_gdkpixbuf(), "GdkPixbuf")
@@ -1696,7 +1707,7 @@ class OpenPicturesSafely(unittest.TestCase):
             bridge.default_app = lambda path: object()
             try:
                 for name in ("PART_1_image", "x.bin", "x.txt"):
-                    for flag in ({"from_device": True}, {"local": True}):
+                    for flag in ({"from_device": True}, {"local": "dev"}):
                         src = os.path.join(d, name)
                         pix = GdkPixbuf.Pixbuf.new(GdkPixbuf.Colorspace.RGB, False, 8, 40, 30)
                         pix.fill(0x3366ccff)
@@ -1730,7 +1741,7 @@ class OpenPicturesSafely(unittest.TestCase):
                     src = os.path.join(d, name)
                     open(src, "wb").write(body)
                     self.assertTrue(bridge.looks_like_picture(src), name)
-                    for flag in ({"from_device": True}, {"local": True}):
+                    for flag in ({"from_device": True}, {"local": "dev"}):
                         ran = []
                         with contextlib.redirect_stdout(open(os.devnull, "w")):
                             code = bridge.open_file(src, launch=ran.append, **flag)
@@ -1779,7 +1790,7 @@ class OpenPicturesSafely(unittest.TestCase):
                 src = os.path.join(d, "notes.txt")
                 open(src, "w").write("plain text")
                 ran = []
-                self.assertEqual(bridge.open_file(src, launch=ran.append, local=True), bridge.EXIT_OK)
+                self.assertEqual(bridge.open_file(src, launch=ran.append, local="dev"), bridge.EXIT_OK)
                 self.assertEqual(sniffed, [ran[0][4]])
                 self.assertTrue(sniffed[0].startswith(os.path.join(d, "state", "open")))
             finally:
@@ -1797,6 +1808,10 @@ class CopyFileThroughTheGate(unittest.TestCase):
         patch = mock.patch.object(bridge, "storage_child", lambda args, **kw: bridge.storage_run(args))
         patch.start()
         self.addCleanup(patch.stop)
+        # The device's mount is the temporary folder each test works in.
+        mount = mock.patch.object(bridge, "device_storage_root", lambda device_id: tempfile.gettempdir())
+        mount.start()
+        self.addCleanup(mount.stop)
 
 
     SANDBOX_JPEG = b"\xff\xd8\xff\xe0 made in the sandbox"
@@ -1828,7 +1843,7 @@ class CopyFileThroughTheGate(unittest.TestCase):
             try:
                 src = os.path.join(d, "IMG_1.png")
                 open(src, "wb").write(b"II*\x00 not a png at all, a TIFF")
-                code, sent = self.copy(src, local=True)
+                code, sent = self.copy(src, local="dev")
                 self.assertEqual(code, bridge.EXIT_OK)
                 self.assertEqual(sent, [(["wl-copy", "--type", "image/jpeg"], self.SANDBOX_JPEG)],
                                  "the sandbox's JPEG, never the device's bytes")
@@ -1843,9 +1858,9 @@ class CopyFileThroughTheGate(unittest.TestCase):
                 open(outside, "w").write("not the device's")
                 link = os.path.join(d, "notes.txt")
                 os.symlink(outside, link)
-                code, sent = self.copy(link, local=True)
+                code, sent = self.copy(link, local="dev")
                 self.assertEqual((code, sent), (bridge.EXIT_FAILED, []))
-                self.assertEqual(bridge.open_file(link, launch=lambda cmd: None, local=True), bridge.EXIT_FAILED)
+                self.assertEqual(bridge.open_file(link, launch=lambda cmd: None, local="dev"), bridge.EXIT_FAILED)
             finally:
                 bridge.state_dir, bridge.fit_image = saved
 
@@ -1857,7 +1872,7 @@ class CopyFileThroughTheGate(unittest.TestCase):
                 for name in ("a.jpg", "a.png", "a.webp", "a.svg", "no_extension"):
                     src = os.path.join(d, name)
                     open(src, "wb").write(b"\xff\xd8\xff\xe0" + b"\0" * 40)
-                    code, sent = self.copy(src, local=True)
+                    code, sent = self.copy(src, local="dev")
                     self.assertEqual((code, sent), (bridge.EXIT_FAILED, []), name)
             finally:
                 bridge.state_dir, bridge.fit_image = saved
@@ -1869,7 +1884,7 @@ class CopyFileThroughTheGate(unittest.TestCase):
                 src = os.path.join(d, "mount", "notes.txt")
                 os.makedirs(os.path.dirname(src))
                 open(src, "w").write("plain text")
-                code, sent = self.copy(src, local=True)
+                code, sent = self.copy(src, local="dev")
                 self.assertEqual(code, bridge.EXIT_OK)
                 self.assertEqual([c for c, _ in sent], [["wl-copy", "--type", "text/uri-list"]])
                 uri = sent[0][1].decode().strip()
@@ -1886,7 +1901,7 @@ class CopyFileThroughTheGate(unittest.TestCase):
             try:
                 src = os.path.join(d, "a.txt")
                 open(src, "w").write("x")
-                self.copy(src, local=True)
+                self.copy(src, local="dev")
                 self.assertEqual(len(sniffed), 1)
                 self.assertTrue(sniffed[0].startswith(os.path.join(d, "state", "open")))
             finally:
@@ -1903,7 +1918,7 @@ class CopyFileThroughTheGate(unittest.TestCase):
                 pix = GdkPixbuf.Pixbuf.new(GdkPixbuf.Colorspace.RGB, False, 8, 40, 30)
                 pix.fill(0x3366ccff)
                 pix.savev(src, "png", [], [])
-                code, sent = self.copy(src, local=True)
+                code, sent = self.copy(src, local="dev")
                 if code != bridge.EXIT_OK:
                     self.skipTest("no sandbox for pictures here")
                 self.assertEqual(sent[0][0], ["wl-copy", "--type", "image/jpeg"])
@@ -1913,7 +1928,7 @@ class CopyFileThroughTheGate(unittest.TestCase):
                 (bridge.state_dir,) = saved
 
     def test_a_missing_file_says_it_is_gone(self):
-        code, sent = self.copy("/nonexistent/none.png", local=True)
+        code, sent = self.copy("/nonexistent/none.png", local="dev")
         self.assertEqual((code, sent), (bridge.EXIT_FAILED, []))
 
 
@@ -2588,6 +2603,10 @@ class SaveFileStaysOnTheMount(unittest.TestCase):
         patch = mock.patch.object(bridge, "storage_child", lambda args, **kw: bridge.storage_run(args))
         patch.start()
         self.addCleanup(patch.stop)
+        # The device's mount is the temporary folder each test works in.
+        mount = mock.patch.object(bridge, "device_storage_root", lambda device_id: tempfile.gettempdir())
+        mount.start()
+        self.addCleanup(mount.stop)
 
 
     def save(self, make, name="IMG_1.jpg"):
@@ -2597,14 +2616,14 @@ class SaveFileStaysOnTheMount(unittest.TestCase):
             outside = os.path.join(d, "outside.txt")
             open(outside, "w").write("not the device's")
             path = make(mount, outside, name)
-            saved = bridge.pictures_dir, bridge.storage_root
+            saved = bridge.pictures_dir, bridge.device_storage_root
             bridge.pictures_dir = lambda: os.path.join(d, "Pictures")
-            bridge.storage_root = lambda p: mount
+            bridge.device_storage_root = lambda device_id: mount
             try:
                 with contextlib.redirect_stdout(io.StringIO()):
-                    code = bridge.save_file(path, "Pixel 8")
+                    code = bridge.save_file("dev", path, "Pixel 8")
             finally:
-                bridge.pictures_dir, bridge.storage_root = saved
+                bridge.pictures_dir, bridge.device_storage_root = saved
             folder = os.path.join(d, "Pictures", "Pixel 8")
             return code, os.listdir(folder) if os.path.isdir(folder) else []
 
@@ -2637,6 +2656,285 @@ class SaveFileStaysOnTheMount(unittest.TestCase):
             os.mkfifo(path)
             return path
         self.assertEqual(self.save(make), (bridge.EXIT_FAILED, []))
+
+
+class FailsPartWay:
+    """A file from the device whose read fails after its first chunk, as a
+    mount that stops answering mid-copy does."""
+
+    def __init__(self, f):
+        self.f, self.reads = f, 0
+
+    def fileno(self):
+        return self.f.fileno()
+
+    def read(self, n):
+        self.reads += 1
+        if self.reads > 1:
+            raise OSError(errno.EIO, "The device's storage does not answer")
+        return self.f.read(min(n, 4))
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.f.close()
+
+
+class BoundedCopy(unittest.TestCase):
+    """Every copy out of the device's storage goes through one writer
+    (#768): a byte limit checked while reading, a temporary file removed on
+    any failure, the final name only once the copy is complete."""
+
+    def setUp(self):
+        self.d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.d)
+        self.mount = os.path.join(self.d, "mount")
+        self.out = os.path.join(self.d, "Pictures")
+        os.makedirs(self.mount)
+        os.makedirs(self.out)
+
+    def device_file(self, body, name="VID_1.mp4"):
+        path = os.path.join(self.mount, name)
+        open(path, "wb").write(body)
+        return path
+
+    def lying_size(self, size):
+        real = os.fstat
+
+        def fstat(fd):
+            st = real(fd)
+            return os.stat_result((st.st_mode, st.st_ino, st.st_dev, st.st_nlink, st.st_uid, st.st_gid,
+                                   size, st.st_atime, st.st_mtime, st.st_ctime))
+        return mock.patch.object(bridge.os, "fstat", fstat)
+
+    def test_a_save_over_the_limit_leaves_nothing(self):
+        src = self.device_file(b"x" * 100)
+        with self.assertRaises(OSError) as raised:
+            bridge.save_copy(src, self.out, self.mount, limit=99)
+        self.assertEqual(raised.exception.errno, errno.EFBIG)
+        self.assertEqual(os.listdir(self.out), [])
+        self.assertEqual(bridge.save_copy(src, self.out, self.mount, limit=100), os.path.join(self.out, "VID_1.mp4"))
+
+    def test_a_save_that_grows_past_the_limit_while_read_leaves_nothing(self):
+        src = self.device_file(b"x" * 100)
+        with self.lying_size(5), self.assertRaises(OSError) as raised:
+            bridge.save_copy(src, self.out, self.mount, limit=50)
+        self.assertEqual(raised.exception.errno, errno.EFBIG)
+        self.assertEqual(os.listdir(self.out), [], "refused while reading, not by the size the device gave")
+
+    def test_a_save_whose_read_fails_part_way_leaves_nothing(self):
+        src = self.device_file(b"x" * 100)
+        opened = lambda path, root: FailsPartWay(open(path, "rb"))
+        with mock.patch.object(bridge, "open_in_storage", opened), self.assertRaises(OSError):
+            bridge.save_copy(src, self.out, self.mount)
+        self.assertEqual(os.listdir(self.out), [], "no part file, and no file under the final name")
+        self.assertEqual(bridge.save_copy(src, self.out, self.mount), os.path.join(self.out, "VID_1.mp4"),
+                         "the next save takes the name, not name (2)")
+
+    def test_an_open_whose_read_fails_part_way_leaves_nothing(self):
+        src = self.device_file(b"x" * 100)
+        cache = os.path.join(self.d, "cache")
+        os.makedirs(cache)
+        opened = lambda path, root: FailsPartWay(open(path, "rb"))
+        with mock.patch.object(bridge, "open_in_storage", opened), self.assertRaises(OSError):
+            bridge.local_copy(src, self.mount, cache)
+        self.assertEqual([os.listdir(os.path.join(cache, f)) for f in os.listdir(cache)], [[]])
+
+    def test_an_open_that_grows_past_the_limit_while_read_leaves_nothing(self):
+        src = self.device_file(b"x" * 100)
+        cache = os.path.join(self.d, "cache")
+        os.makedirs(cache)
+        with self.lying_size(5), self.assertRaises(OSError) as raised:
+            bridge.local_copy(src, self.mount, cache, limit=50)
+        self.assertEqual(raised.exception.errno, errno.EFBIG)
+        self.assertEqual([os.listdir(os.path.join(cache, f)) for f in os.listdir(cache)], [[]])
+
+    def test_a_save_never_goes_over_a_file_that_appeared_meanwhile(self):
+        src = self.device_file(b"the device's")
+        target = os.path.join(self.out, "VID_1.mp4")
+        with open(src, "rb") as source:
+            open(target, "w").write("the user's")
+            with self.assertRaises(FileExistsError):
+                bridge.copy_bounded(source, target, 100, replace=False)
+        self.assertEqual(os.listdir(self.out), ["VID_1.mp4"])
+        self.assertEqual(open(target).read(), "the user's")
+
+    def test_the_save_limit_is_stated(self):
+        self.assertEqual(bridge.SAVE_MAX, 4 << 30)
+
+
+class StorageRoot(unittest.TestCase):
+    """The root of a read of the device's storage is the device's own active
+    mount, required, never found from the path being read (#768)."""
+
+    def test_open_in_storage_needs_a_root(self):
+        with tempfile.NamedTemporaryFile() as f:
+            with self.assertRaises(TypeError):
+                bridge.open_in_storage(f.name)
+            for root in (None, "", "relative/mount"):
+                with self.assertRaises(OSError, msg=repr(root)):
+                    bridge.open_in_storage(f.name, root)
+
+    def test_the_whole_computer_is_never_a_root(self):
+        with tempfile.NamedTemporaryFile() as f:
+            for root in ("/", "/.", "//", "/tmp/.."):
+                with self.assertRaises(OSError, msg=root) as raised:
+                    bridge.open_in_storage(f.name, root)
+                self.assertEqual(raised.exception.errno, errno.EXDEV)
+
+    def test_a_path_outside_the_root_is_refused(self):
+        with tempfile.TemporaryDirectory() as d:
+            mount = os.path.join(d, "mount")
+            os.makedirs(mount)
+            outside = os.path.join(d, "outside.txt")
+            open(outside, "w").write("not the device's")
+            for path in (outside, os.path.join(mount, "..", "outside.txt"), os.path.join(d, "mount2", "a")):
+                with self.assertRaises(OSError, msg=path) as raised:
+                    bridge.open_in_storage(path, mount)
+                self.assertEqual(raised.exception.errno, errno.EXDEV)
+
+    def conn(self, point=None, error=False):
+        """A connection whose daemon answers `point` as the mount point."""
+        conn = object()
+
+        def call(c, path, iface, method, *rest):
+            self.assertIs(c, conn)
+            self.asked.append((path, iface, method))
+            if error:
+                raise bridge.GLib.Error("no such device")
+            return (point,)
+        self.asked = []
+        patch = mock.patch.object(bridge, "call", call)
+        patch.start()
+        self.addCleanup(patch.stop)
+        return conn
+
+    def runs(self, ok):
+        class Done:
+            returncode = 0 if ok else 1
+        return lambda cmd, **kw: Done()
+
+    def test_the_root_is_the_device_s_own_mount(self):
+        root = bridge.device_storage_root("dev1", self.conn("/run/user/1/dev1"), self.runs(True))
+        self.assertEqual(root, "/run/user/1/dev1")
+        self.assertEqual(self.asked, [(bridge.device_path("dev1") + "/sftp", bridge.IFACE + ".device.sftp", "mountPoint")])
+
+    def test_no_active_mount_is_refused(self):
+        cases = {"no device": ("", {"point": "/run/user/1/dev1"}, True),
+                 "no such device": ("dev1", {"error": True}, True),
+                 "no mount point": ("dev1", {"point": ""}, True),
+                 "the root of the computer": ("dev1", {"point": "/"}, True),
+                 "a relative point": ("dev1", {"point": "run/dev1"}, True),
+                 "not mounted or not answering": ("dev1", {"point": "/run/user/1/dev1"}, False)}
+        for what, (device, daemon, mounted) in cases.items():
+            with self.assertRaises(OSError, msg=what) as raised:
+                bridge.device_storage_root(device, self.conn(**daemon), self.runs(mounted))
+            self.assertEqual(raised.exception.errno, errno.ENODEV, what)
+
+    def test_every_verb_asks_the_device_for_its_root(self):
+        asked = []
+
+        def root(device_id):
+            asked.append(device_id)
+            raise OSError(errno.ENODEV, "The device's storage is not mounted")
+        reads = mock.Mock(side_effect=AssertionError("read with no device mount"))
+        with mock.patch.object(bridge, "device_storage_root", root), \
+                mock.patch.object(bridge, "storage_child", reads), \
+                mock.patch.object(bridge, "pictures_dir", lambda: tempfile.gettempdir()), \
+                contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(bridge.main(["save-file", "dev1", "/etc/hostname", "Pixel 8"]), bridge.EXIT_FAILED)
+            self.assertEqual(bridge.main(["open-file", "/etc/hostname", "--local", "dev1"]), bridge.EXIT_FAILED)
+            self.assertEqual(bridge.main(["copy-file", "/etc/hostname", "--local", "dev1"]), bridge.EXIT_FAILED)
+            self.assertEqual(bridge.main(["open-file", "/etc/hostname", "--local"]), bridge.EXIT_FAILED)
+            self.assertEqual(bridge.main(["copy-file", "/etc/hostname", "--local", "--from-device"]), bridge.EXIT_FAILED)
+            self.assertEqual(bridge.main(["save-file", "/etc/hostname", "Pixel 8"]), bridge.EXIT_FAILED)
+        self.assertEqual(asked, ["dev1"] * 3)
+        reads.assert_not_called()
+
+    def test_the_child_refuses_a_copy_without_a_root(self):
+        with tempfile.TemporaryDirectory() as d:
+            src = os.path.join(d, "a.mp4")
+            open(src, "w").write("x")
+            for args in (["open", src], ["save", src, d], ["open", "/", src], ["save", "", src, d]):
+                with self.assertRaises(OSError, msg=args):
+                    bridge.storage_run(args)
+
+
+class StorageWritesGoThroughTheWriter(unittest.TestCase):
+    """A lint (#768): what is read from the device's storage reaches this
+    computer's disk only through `copy_bounded`. Each function that opens
+    the storage (`open_in_storage`) gives it a root, writes nothing itself,
+    and hands the open file to `copy_bounded` and nowhere else (its size
+    through `os.fstat(source.fileno())` aside)."""
+
+    WRITES = {"write", "writelines", "sendfile", "copy_file_range", "splice", "copyfileobj", "copyfile",
+              "copy", "copy2", "link", "replace", "rename", "symlink", "truncate"}
+
+    def problems(self, text, name="bin/kdeconnect-bridge"):
+        tree = ast.parse(text)
+        found = []
+        for fn in ast.walk(tree):
+            if not isinstance(fn, ast.FunctionDef):
+                continue
+            if fn.name == "open_in_storage":
+                params = fn.args.args
+                defaults = dict(zip([a.arg for a in params][-len(fn.args.defaults):], fn.args.defaults)) if fn.args.defaults else {}
+                if "root" not in [a.arg for a in params] or "root" in defaults:
+                    found.append("%s:%d open_in_storage must take a required root" % (name, fn.lineno))
+                continue
+            opens = [c for c in ast.walk(fn) if isinstance(c, ast.Call) and getattr(c.func, "id", "") == "open_in_storage"]
+            if not opens:
+                continue
+            for c in opens:
+                if len(c.args) < 2 and not any(k.arg == "root" for k in c.keywords):
+                    found.append("%s:%d open_in_storage without a root" % (name, c.lineno))
+            sources = {item.optional_vars.id for w in ast.walk(fn) if isinstance(w, ast.With)
+                       for item in w.items if isinstance(item.optional_vars, ast.Name)
+                       and isinstance(item.context_expr, ast.Call) and getattr(item.context_expr.func, "id", "") == "open_in_storage"}
+            if len(sources) != len(opens):
+                found.append("%s:%d %s opens the storage outside a `with ... as`" % (name, fn.lineno, fn.name))
+            allowed = set()
+            for c in ast.walk(fn):
+                if not isinstance(c, ast.Call):
+                    continue
+                callee = c.func.id if isinstance(c.func, ast.Name) else c.func.attr if isinstance(c.func, ast.Attribute) else ""
+                if callee == "copy_bounded" and c.args and isinstance(c.args[0], ast.Name):
+                    allowed.add(id(c.args[0]))
+                if callee == "fileno" and isinstance(c.func.value, ast.Name):
+                    allowed.add(id(c.func.value))
+                if callee in self.WRITES or (callee == "open" and isinstance(c.func, ast.Attribute)):
+                    found.append("%s:%d %s writes (%s) beside the storage; only copy_bounded writes it" % (name, c.lineno, fn.name, callee))
+                if callee == "open" and isinstance(c.func, ast.Name):
+                    found.append("%s:%d %s opens a file beside the storage; only copy_bounded writes it" % (name, c.lineno, fn.name))
+            for n in ast.walk(fn):
+                if isinstance(n, ast.Name) and n.id in sources and isinstance(n.ctx, ast.Load) and id(n) not in allowed:
+                    found.append("%s:%d %s uses the device's file (%s) other than through copy_bounded" % (name, n.lineno, fn.name, n.id))
+        return found
+
+    def test_the_bridge_writes_storage_data_only_through_the_writer(self):
+        self.assertEqual(self.problems(open(BRIDGE).read()), [])
+
+    def test_the_writer_is_used(self):
+        text = open(BRIDGE).read()
+        users = {fn.name for fn in ast.walk(ast.parse(text)) if isinstance(fn, ast.FunctionDef)
+                 and any(isinstance(c, ast.Call) and getattr(c.func, "id", "") == "copy_bounded" for c in ast.walk(fn))}
+        self.assertEqual(users, {"save_copy", "local_copy"})
+
+    def test_the_lint_sees_each_way_around_the_writer(self):
+        cases = {
+            "the old save": "def save_copy(path, folder):\n    with open_in_storage(path, r) as source:\n        with open(t, 'xb') as out:\n            out.write(source.read())\n",
+            "no root": "def a(path):\n    with open_in_storage(path) as source:\n        return copy_bounded(source, t, 1)\n",
+            "a default root": "def open_in_storage(path, root=None):\n    pass\n",
+            "a copy beside it": "def a(path):\n    with open_in_storage(path, r) as source:\n        shutil.copyfileobj(source, out)\n",
+            "read and handed on": "def a(path):\n    with open_in_storage(path, r) as source:\n        data = source.read()\n        return copy_bounded(source, t, 1)\n",
+            "not in a with": "def a(path):\n    source = open_in_storage(path, r)\n    return copy_bounded(source, t, 1)\n",
+            "a rename beside it": "def a(path):\n    with open_in_storage(path, r) as source:\n        copy_bounded(source, t, 1)\n        os.rename(t, u)\n",
+        }
+        for what, text in cases.items():
+            self.assertTrue(self.problems(text), what)
+        self.assertEqual(self.problems("def a(path):\n    with open_in_storage(path, r) as source:\n"
+                                       "        st = os.fstat(source.fileno())\n        return copy_bounded(source, t, 1)\n"), [])
 
 
 class OwnAddressesStayTheUsers(unittest.TestCase):

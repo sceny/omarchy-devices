@@ -2113,7 +2113,7 @@ Item {
     var key = "save:" + String(path)
     if (!device || isBusy(key)) return
     setBusy(key, true)
-    var proc = actionComponent.createObject(root, { key: key, command: [bridge, "save-file", path, Model.deviceLabel(device)] })
+    var proc = actionComponent.createObject(root, { key: key, command: [bridge, "save-file", String(device.id), path, Model.deviceLabel(device)] })
     proc.running = true
   }
   Component {
@@ -2256,9 +2256,9 @@ Item {
   function openFromDevice(path) {
     if (!path) return
     var key = "open:" + String(path)
-    if (isBusy(key)) return
+    if (!device || isBusy(key)) return
     setBusy(key, true)
-    var proc = actionComponent.createObject(root, { key: key, command: [bridge, "open-file", String(path), "--local"] })
+    var proc = actionComponent.createObject(root, { key: key, command: [bridge, "open-file", String(path), "--local", String(device.id)] })
     proc.running = true
   }
   function revealPath(path) {
@@ -2271,9 +2271,9 @@ Item {
   function copyFile(path) {
     if (demo) { report("Copied", false); return }
     var key = "copy:" + String(path)
-    if (isBusy(key)) return
+    if (!device || isBusy(key)) return
     setBusy(key, true)
-    var proc = actionComponent.createObject(root, { key: key, command: [bridge, "copy-file", String(path), "--local"] })
+    var proc = actionComponent.createObject(root, { key: key, command: [bridge, "copy-file", String(path), "--local", String(device.id)] })
     proc.running = true
   }
 
