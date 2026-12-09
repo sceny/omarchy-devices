@@ -460,6 +460,17 @@ class RegressionScript(unittest.TestCase):
         look = self.text.split('look "First-run card"')[1].split("\n\n")[0]
         self.assertNotIn("password", look)
 
+    def test_a_candidate_without_the_first_run_card_is_not_yet_not_a_fail(self):
+        """A candidate cut from main before the first-run card opens on this computer's checks:
+        its Continue is not yet checked, never a fail; a candidate with the card is measured."""
+        gate = "if grep -q '^function readyRows' Model.js; then"
+        self.assertIn(gate, self.text)
+        self.assertRegex((ROOT / "Model.js").read_text(), r"(?m)^function readyRows\(")
+        with_card, without = self.text.split(gate)[1].split("\nfi\n")[0].split("\nelse\n")
+        self.assertIn('measured "First run: Continue"', with_card)
+        self.assertIn('not_yet "First run: Continue"', without)
+        self.assertNotIn("measured", without)
+
     def test_each_open_header_is_shot_on_its_own(self):
         """The open page can run past the screen's edge: each section is shot open alone (#713)."""
         body = self.body("header_shots")

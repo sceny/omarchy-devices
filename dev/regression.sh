@@ -458,14 +458,26 @@ measured "Panel answers on a cold computer" \
     "dev/rig cold begin, dev/rig ipc status, dev/loaded-code" "cold.log" \
     cold_first_run
 
-look "First-run card" \
-    "On a cold computer the panel opens on the first-run card, with one Continue" \
-    "dev/rig cold begin, dev/rig ipc open, dev/rig screenshot" "cold-card.png"
+# The first-run card (Model.readyRows) is develop's; a candidate cut from main
+# before it opens a cold computer on this computer's checks instead, and its
+# Continue is not there to press.
+if grep -q '^function readyRows' Model.js; then
+    look "First-run card" \
+        "On a cold computer the panel opens on the first-run card, with one Continue" \
+        "dev/rig cold begin, dev/rig ipc open, dev/rig screenshot" "cold-card.png"
 
-measured "First run: Continue" \
-    "The first-run card installs what is missing in one password, starts KDE Connect, then goes on to Add a device" \
-    "dev/rig ipc pressSetting 0, Enter on the password card, dev/rig cold status, dev/rig ipc settingsRowsInfo" "cold-continue.log" \
-    cold_continue
+    measured "First run: Continue" \
+        "The first-run card installs what is missing in one password, starts KDE Connect, then goes on to Add a device" \
+        "dev/rig ipc pressSetting 0, Enter on the password card, dev/rig cold status, dev/rig ipc settingsRowsInfo" "cold-continue.log" \
+        cold_continue
+else
+    look "Cold computer's checks" \
+        "On a cold computer the panel opens on this computer's checks, each with its fix, and Fix all" \
+        "dev/rig cold begin, dev/rig ipc open, dev/rig screenshot" "cold-card.png"
+    not_yet "First run: Continue" \
+        "The first-run card installs what is missing in one password, starts KDE Connect, then goes on to Add a device" \
+        "the candidate has no first-run card (Model.readyRows)"
+fi
 
 not_yet "Two devices: profiles" \
     "A device's own changes go into its profile" \

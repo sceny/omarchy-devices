@@ -933,8 +933,13 @@ run_unit() {
   local mounts=(--mount "type=bind,src=$SB_RUN_DIR/src.tar,dst=/in/src.tar,ro")
   [[ -f $SB_RUN_DIR/base.tar ]] &&
     mounts+=(--mount "type=bind,src=$SB_RUN_DIR/base.tar,dst=/in/base.tar,ro")
-  [[ -f $SB_RUN_DIR/script.sh ]] &&
+  if [[ -f $SB_RUN_DIR/script.sh ]]; then
     mounts+=(--mount "type=bind,src=$SB_RUN_DIR/script.sh,dst=/in/script.sh,ro")
+  elif [[ $unit == script ]]; then
+    UNIT_EXIT=$E_SANDBOX UNIT_NOTE="the run's script.sh is gone from $SB_RUN_DIR"
+    fail "$unit: $UNIT_NOTE"
+    return 0
+  fi
   if ((${#devices[@]} > 0)); then
     rig=(--label "$SB_RIG_LABEL=1")
     if ! rig_wait "$timeout"; then
