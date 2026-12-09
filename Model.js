@@ -3591,7 +3591,7 @@ var KEYS = [
     ["0", "Home"]] },
   { group: "Keys", keys: [
     ["?", "Show · hide"],
-    ["Shift+J Shift+K", "Next · previous group"]] },
+    ["Shift+J Shift+K · j k · ↓ ↑", "Next · previous group"]] },
   { group: "Main page", keys: [
     ["c", "Fold the section"],
     ["m · a · s", "Messages · apps · Settings"],

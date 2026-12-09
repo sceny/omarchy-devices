@@ -3787,12 +3787,12 @@ Panel {
       // so it comes before the catcher, whose Enter carries no modifiers.
       Shortcut {
         sequences: ["Shift+Delete"]
-        enabled: root.dismissAllKeyReady && !keyCatcher.blocked
+        enabled: root.dismissAllKeyReady && !keyCatcher.blocked && !root.keysOpen
         onActivated: root.phone.dismissAll()
       }
       Shortcut {
         sequences: ["Shift+Return", "Shift+Enter"]
-        enabled: root.opened && !keyCatcher.blocked && root.cursorActive
+        enabled: root.opened && !keyCatcher.blocked && !root.keysOpen && root.cursorActive
           && (root.appsOpen || (root.mainView && root.focusSection === "apps"))
         onActivated: {
           if (root.appsOpen) appsView.activate(true)
@@ -3819,6 +3819,9 @@ Panel {
             root.soundVolume(Math.max(0, Math.min(1, root.soundCard.level - dy * 0.05)))
           return
         }
+        // Keys hides the page, so its keys rest: ↑ ↓ open the group
+        // before or after, as Shift+K / Shift+J do.
+        if (root.keysOpen) { if (dy !== 0) root.keysMove(dy); return }
         if (root.messagesOpen) { messagesView.moveKey(dx, dy); return }
         if (root.contactsOpen) { contactsView.moveKey(dx, dy); return }
         // A key moved it: the cursor slides, and the page follows it.
@@ -3843,6 +3846,7 @@ Panel {
         if (root.phone && root.phone.rootAsk) { root.phone.confirmRoot(); return }
         if (root.soundTarget) { if (root.soundCard) root.chooseSound(root.soundCard.options[root.soundCursor].key); return }
         if (root.fixAsk) { root.fixAskFix(); return }
+        if (root.keysOpen) return
         if (root.messagesOpen) { messagesView.activateCursor(); return }
         if (root.contactsOpen) { contactsView.activateCursor(); return }
         if (!root.cursorActive) return
@@ -3851,6 +3855,7 @@ Panel {
         else root.activateCursor()
       }
       onDeleteRequested: {
+        if (root.keysOpen) return
         if (root.appsOpen && root.cursorActive) { appsView.forget(); return }
         if (root.mainView && root.cursorActive && root.focusSection === "apps") {
           var app = root.sectionApps[root.appIndex]
@@ -3880,7 +3885,7 @@ Panel {
         else if (root.settingsOpen) root.backOrClose()
         else root.close()
       }
-      onTabRequested: function(direction) { root.switchPanel(direction) }
+      onTabRequested: function(direction) { if (!root.keysOpen) root.switchPanel(direction) }
       // PgUp/PgDn in messages: the conversation list a screen at a time, as
       // the arrows move it a row; while writing a reply, the open
       // conversation instead. Keys has no page-key handlers and a second
@@ -3888,42 +3893,43 @@ Panel {
       // window shortcuts, live only while messages are open.
       Shortcut {
         sequences: ["PgUp"]
-        enabled: root.opened && !root.messagesOpen && !root.contactsOpen
+        enabled: root.opened && !root.keysOpen && !root.messagesOpen && !root.contactsOpen
         onActivated: root.pageBy(1)
       }
       Shortcut {
         sequences: ["PgDown"]
-        enabled: root.opened && !root.messagesOpen && !root.contactsOpen
+        enabled: root.opened && !root.keysOpen && !root.messagesOpen && !root.contactsOpen
         onActivated: root.pageBy(-1)
       }
       Shortcut {
         sequences: ["PgUp"]
-        enabled: root.opened && root.messagesOpen
+        enabled: root.opened && !root.keysOpen && root.messagesOpen
         onActivated: if (messagesView) { if (messagesView.typingReply) messagesView.scrollMessages(1); else if (messagesView.inConversation) messagesView.pageMessage(1); else messagesView.pageCursor(1) }
       }
       Shortcut {
         sequences: ["PgDown"]
-        enabled: root.opened && root.messagesOpen
+        enabled: root.opened && !root.keysOpen && root.messagesOpen
         onActivated: if (messagesView) { if (messagesView.typingReply) messagesView.scrollMessages(-1); else if (messagesView.inConversation) messagesView.pageMessage(-1); else messagesView.pageCursor(-1) }
       }
       Shortcut {
         sequences: ["PgUp"]
-        enabled: root.opened && root.contactsOpen
+        enabled: root.opened && !root.keysOpen && root.contactsOpen
         onActivated: if (contactsView) contactsView.pageCursor(1)
       }
       Shortcut {
         sequences: ["PgDown"]
-        enabled: root.opened && root.contactsOpen
+        enabled: root.opened && !root.keysOpen && root.contactsOpen
         onActivated: if (contactsView) contactsView.pageCursor(-1)
       }
       onTextKey: function(t) {
         if (root.soundTarget) { if (t === "m" && root.soundCard && root.soundCard.volume) root.soundMute(); return }
         if (root.fixAsk) return
+        if (t === "?") { root.toggleKeys(); return }
+        // While Keys shows: Shift+J / Shift+K open its next or previous
+        // group, and the hidden page's keys rest.
+        if (root.keysOpen) { if (t === "J" || t === "K") root.keysMove(t === "J" ? 1 : -1); return }
         // Home: the start, from two pages deep. Esc never means Home.
         if (t === Model.HOME_KEY) { root.goHome(); return }
-        if (t === "?") { root.toggleKeys(); return }
-        // While Keys shows: Shift+J / Shift+K open its next or previous group.
-        if (root.keysOpen && (t === "J" || t === "K")) { root.keysMove(t === "J" ? 1 : -1); return }
         if (root.contactsOpen) {
           if (!contactsView) return
           if (t === "/") contactsView.focusSearch()
