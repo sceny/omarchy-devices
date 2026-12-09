@@ -1331,7 +1331,7 @@ Panel {
   // likely causes shown on Why? (not kept: each opening starts without).
   property bool awayWhy: false
   // The viewed device away: where it was and what Reconnect found.
-  readonly property var awayInfo: Model.awayState(device, phone ? phone.setupNetwork : "", phone ? phone.searchedAt : 0,
+  readonly property var awayInfo: Model.awayState(device, phone ? phone.shownNetwork : "", phone ? phone.searchedAt : 0,
                                                   phone ? phone.awayClock : Date.now(),
                                                   phone && device && phone.featureReports[String(device.id)] ? phone.featureReports[String(device.id)].network : null)
   function openConnection() {
@@ -3222,7 +3222,6 @@ Panel {
       if (!root.phone) return "no service"
       if (!root.phone.demo) root.enterDemo("")
       root.phone.demoChecks = true
-      root.phone.setupNetwork = "192.168.1.0/24"
       root.phone.setupChecks = [
         { key: "installed", ok: true, label: "KDE Connect installed", status: "Installed", detail: "", fix: "", fixLabel: "" },
         { key: "running", ok: true, label: "KDE Connect running", status: "Running", detail: "", fix: "", fixLabel: "" },
@@ -3307,20 +3306,20 @@ Panel {
     function demoAway(): string {
       if (!root.phone) return "no service"
       root.enterDemo("away")
-      root.phone.setupNetwork = "192.168.1.0/24"
       root.phone.searchedAt = 0
       return "ok"
     }
     // Demo only: one device of the demo away, and viewed (demo many: its
     // second device, by id, nickname or name). The rest stay as they are.
+    // It lands on the device's main page, where the away card is, as a chip
+    // does: Messages left open would refuse a device with no texts (#756).
     function demoAwayOn(key: string): string {
       if (!root.phone || !root.phone.demo) return "demo only"
       var d = root.phone.findDevice(key)
       if (!d) return "no device " + key
       if (!root.phone.showDemoAway(d.id)) return "no device " + key
-      root.phone.setupNetwork = "192.168.1.0/24"
       root.phone.searchedAt = 0
-      if (root.opened) root.switchDevice(d.id); else root.phone.view(d.id)
+      if (root.opened) root.switchDevice(d.id, true); else root.phone.view(d.id)
       return "ok"
     }
     // Demo only: Why? on the away card, as a click would (toggles); what the
@@ -6973,7 +6972,7 @@ Panel {
                 animate: root.settled
                 onFoldToggled: function(key) { root.toggleCollapsed(key) }
                 setupFixing: root.phone ? root.phone.setupFixing : ({})
-                network: root.phone ? root.phone.setupNetwork : ""
+                network: root.phone ? root.phone.shownNetwork : ""
                 appPlatform: root.appPlatform
                 onAppPlatformSet: function(p) { root.setAppPlatform(p) }
                 justPaired: root.justPaired

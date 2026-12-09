@@ -947,6 +947,11 @@ test("reconnect: where it was last seen, another network, and what to try after 
   assert.equal(M.awayState(device({ reachable: false }), "", 0, now).lines[0], "Not seen by this computer yet")
   assert.equal(M.inNetwork("192.168.1.20", "192.168.1.0/24"), true)
   assert.equal(M.inNetwork("192.168.2.20", "192.168.1.0/24"), false)
+  // The demo's away device was last seen on the demo's own made-up network
+  // (#756): Why? names no other network, and none of this computer's.
+  const demoAway = M.demoSnapshot(null, "away").devices[0]
+  assert.equal(M.inNetwork(demoAway.lastSeen.address, M.DEMO_NETWORK), true)
+  assert.doesNotMatch(M.awayState(demoAway, M.DEMO_NETWORK, 0, now).why.join("\n"), /another network/)
   assert.equal(M.inNetwork("", "192.168.1.0/24"), null)
 })
 
