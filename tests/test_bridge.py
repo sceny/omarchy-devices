@@ -2517,6 +2517,47 @@ class Screen(unittest.TestCase):
         code, ran, spawned = self.start_daemon_with(False, False)
         self.assertEqual(code, bridge.EXIT_FAILED)
 
+    def restart_with(self, fake, osd=True):
+        saved = (bridge.subprocess.run, os.environ.get(bridge.OSD_ENV))
+        bridge.subprocess.run = fake
+        if osd:
+            os.environ[bridge.OSD_ENV] = "1"
+        else:
+            os.environ.pop(bridge.OSD_ENV, None)
+        err = io.StringIO()
+        try:
+            with contextlib.redirect_stderr(err):
+                code = bridge.fix("restart")
+        finally:
+            bridge.subprocess.run = saved[0]
+            os.environ.pop(bridge.OSD_ENV, None)
+            if saved[1] is not None:
+                os.environ[bridge.OSD_ENV] = saved[1]
+        return code, err.getvalue()
+
+    def test_a_failed_restart_says_the_plugins_line(self):
+        # The sandbox has no user bus: systemctl's words are the detail (#754).
+        seen = {}
+        def fake(cmd, **kw):
+            seen.update(kw)
+            return subprocess.CompletedProcess(cmd, 1, "", "Failed to connect to user scope bus via local transport: No such file or directory\n")
+        code, said = self.restart_with(fake)
+        self.assertEqual(code, bridge.EXIT_FAILED)
+        self.assertTrue(seen.get("capture_output"), "systemctl inherits stderr, the toast, unless captured")
+        self.assertEqual(said, "Could not restart KDE Connect" + bridge.DETAIL_MARK
+                         + "Failed to connect to user scope bus via local transport: No such file or directory"
+                         + bridge.OSD_MARK + "Could not restart KDE Connect\n")
+        code, said = self.restart_with(fake, osd=False)
+        self.assertEqual(said, "Could not restart KDE Connect (Failed to connect to user scope bus via local transport: No such file or directory)\n",
+                         "at a command line the reason follows the line")
+
+    def test_a_restart_that_hangs_says_the_plugins_line(self):
+        def fake(cmd, **kw):
+            raise subprocess.TimeoutExpired(cmd, 30)
+        code, said = self.restart_with(fake)
+        self.assertEqual(code, bridge.EXIT_FAILED)
+        self.assertTrue(said.startswith("Could not restart KDE Connect" + bridge.DETAIL_MARK), said)
+
     def test_avahi_finds_the_device(self):
         text = ("+;wlan0;IPv4;adb-0A1B2C3D-xYz;_adb-tls-connect._tcp;local\n"
                 "=;wlan0;IPv4;adb-0A1B2C3D-xYz;_adb-tls-connect._tcp;local;Pixel-8.local;192.168.1.20;37099;\n"

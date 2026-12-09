@@ -2084,20 +2084,34 @@ def watch():
 
 OSD_ENV = "DEVICES_OSD_LINE"
 OSD_MARK = "\x1e"
+DETAIL_MARK = "\x1f"
+DETAIL_MAX = 300
 
 
-def say(message, code=EXIT_OK, osd=None):
+def say(message, code=EXIT_OK, osd=None, detail=""):
     """Prints the line the panel shows. `osd` is the line Omarchy's on-screen
     display may show, whose command line any local user reads: it names
     nothing a device sent (a name, a file, an app). A literal message is its
     own; "" says only that the action ended (the panel's own words). The
-    panel asks for the line with DEVICES_OSD_LINE."""
+    panel asks for the line with DEVICES_OSD_LINE. `detail` is what a tool
+    said when it failed (systemctl's own error): never the toast, kept for
+    Fix with AI after DETAIL_MARK (#754); at a command line, after the line."""
     if osd is None:
         osd = message
+    # One line, and no mark of its own (str.split takes \x1c-\x1f as spaces).
+    detail = " ".join(str(detail or "").split())[:DETAIL_MAX]
     if os.environ.get(OSD_ENV):
-        message = "%s%s%s" % (message, OSD_MARK, osd)
+        message = "%s%s%s%s" % (message, DETAIL_MARK + detail if detail else "", OSD_MARK, osd)
+    elif detail:
+        message = "%s (%s)" % (message, detail)
     print(message, file=sys.stdout if code == EXIT_OK else sys.stderr)
     return code
+
+
+def tool_said(out):
+    """The last line a tool wrote (stderr first), for say()'s detail."""
+    lines = ((out.stderr or "") if (out.stderr or "").strip() else (out.stdout or "")).strip().splitlines()
+    return lines[-1] if lines else ""
 
 
 def device_name(conn, device_id):
@@ -2695,17 +2709,18 @@ def run_root(what, confirm):
             subprocess.Popen(plan["commands"][0], start_new_session=True,
                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         except OSError as error:
-            return say(str(error), EXIT_FAILED, osd="")
+            return say("Omarchy's Tailscale installer did not open", EXIT_FAILED, detail=str(error))
         return say("Omarchy's Tailscale installer is open: sign in there")
+    failed = {"firewall": "The firewall did not change", "ready": "This computer is not ready yet"}.get(what, "Did not install")
     for cmd in plan["commands"]:
         try:
             out = subprocess.run(cmd, capture_output=True, text=True, timeout=900)
         except (OSError, subprocess.TimeoutExpired) as error:
-            return say(str(error), EXIT_FAILED, osd="")
+            return say(failed, EXIT_FAILED, osd=failed, detail=str(error))
         if out.returncode in (126, 127):
             return say("Not changed: the password prompt was dismissed", EXIT_CANCELLED)
         if out.returncode != 0:
-            return say((out.stderr or out.stdout or "It did not work").strip().splitlines()[-1], EXIT_FAILED, osd="")
+            return say(failed, EXIT_FAILED, osd=failed, detail=tool_said(out))
     if what == "firewall":
         return say("The firewall lets your devices reach KDE Connect")
     if what == "ready":
@@ -2763,7 +2778,7 @@ def fix(what, confirm=""):
         try:
             call(bus(), ROOT, IFACE + ".daemon", "forceOnNetworkChange")
         except GLib.Error as error:
-            return say(error.message, EXIT_FAILED, osd="")
+            return say("Could not look for devices", EXIT_FAILED, detail=error.message)
         return say("Looking for devices on the network")
     if what == "bluetooth-on":
         # Omarchy's own switch (the rfkill block it keeps across restarts).
@@ -2780,15 +2795,21 @@ def fix(what, confirm=""):
         try:
             subprocess.run([tool], capture_output=True, text=True, timeout=90)
         except (OSError, subprocess.TimeoutExpired) as error:
-            return say(str(error), EXIT_FAILED, osd="")
+            return say("The audio did not restart", EXIT_FAILED, detail=str(error))
         state = bluetooth_state()
         return say("Calls can use this computer's audio") if state["service"] else say("PipeWire's hands-free service is still not there", EXIT_FAILED)
     if what == "restart":
         # Every device reconnects; what a stuck daemon needs (a dead mount,
-        # notifications that stopped), on a click.
-        if subprocess.run(["systemctl", "--user", "restart", DAEMON_UNIT], timeout=30).returncode == 0:
+        # notifications that stopped), on a click. systemctl's own words are
+        # the detail, never the toast (#754).
+        try:
+            out = subprocess.run(["systemctl", "--user", "restart", DAEMON_UNIT],
+                                 capture_output=True, text=True, timeout=30)
+        except (OSError, subprocess.TimeoutExpired) as error:
+            return say("Could not restart KDE Connect", EXIT_FAILED, detail=str(error))
+        if out.returncode == 0:
             return say("KDE Connect restarted")
-        return say("Could not restart KDE Connect", EXIT_FAILED)
+        return say("Could not restart KDE Connect", EXIT_FAILED, detail=tool_said(out))
     elif what == "start":
         return start_daemon()
     return say("Unknown fix %s" % what, EXIT_FAILED, osd="")
@@ -3307,7 +3328,7 @@ def reconnect(device_id, conn=None):
         screen_record(device_id, {"kdeAddress": given_address(current, before, address)})
         call(conn, ROOT, IFACE + ".daemon", "forceOnNetworkChange")
     except GLib.Error as error:
-        return say(error.message, EXIT_FAILED, osd="")
+        return say("KDE Connect was not pointed at it", EXIT_FAILED, detail=error.message)
     if wait_reachable(device_id, conn):
         return say("Connected again")
     return say("KDE Connect knows where it is now, but it did not answer", EXIT_FAILED)
@@ -3322,7 +3343,7 @@ def wake(device_id, conn=None):
     adb(["-s", serial, "shell", "cmd", "deviceidle", "whitelist", "+" + KDECONNECT_ANDROID])
     code, out = adb(["-s", serial, "shell", "monkey", "-p", KDECONNECT_ANDROID, "-c", "android.intent.category.LAUNCHER", "1"])
     if code != 0:
-        return say(out.strip() or "KDE Connect did not open on it", EXIT_FAILED, osd="")
+        return say("KDE Connect did not open on it", EXIT_FAILED, detail=out)
     try:
         call(conn, ROOT, IFACE + ".daemon", "forceOnNetworkChange")
     except GLib.Error:
@@ -3656,7 +3677,7 @@ def reach(device_id, address="", conn=None, meshes=None):
         network_record(device_id, update)
         call(conn, ROOT, IFACE + ".daemon", "forceOnNetworkChange")
     except GLib.Error as error:
-        return say(error.message, EXIT_FAILED, osd="")
+        return say("KDE Connect was not given its address", EXIT_FAILED, detail=error.message)
     # Here already (at home): the address is for when it is not.
     if p.get("isReachable"):
         return say("KDE Connect knows where to find %s away from home: %s" % (name, address), osd="KDE Connect knows where to find it away from home")
@@ -3681,7 +3702,7 @@ def unreach(device_id, kind="", conn=None):
         if wanted != current:
             set_custom(conn, wanted)
     except GLib.Error as error:
-        return say(error.message, EXIT_FAILED, osd="")
+        return say("KDE Connect still has its address", EXIT_FAILED, detail=error.message)
     clear = {k: "" for k in kinds}
     if "address" in kinds:
         clear.update(mesh="", peer="", peerKey="", how="")
@@ -3795,7 +3816,7 @@ def device_fix(what, device_id, arg=""):
             try:
                 set_plugin(device_id, name, state != "off")
             except GLib.Error as error:
-                return say(error.message, EXIT_FAILED, osd="")
+                return say("Not changed for this device", EXIT_FAILED, detail=error.message)
             done.append(name)
         on = not arg.endswith("=off")
         return say("Turned %s for this device" % ("on" if on else "off"), osd="Turned %s for this device" % ("on" if on else "off"))
@@ -3811,13 +3832,13 @@ def device_fix(what, device_id, arg=""):
             time.sleep(0.5)
             set_plugin(device_id, "notifications", True)
         except GLib.Error as error:
-            return say(error.message, EXIT_FAILED, osd="")
+            return say("Its notifications were not read again", EXIT_FAILED, detail=error.message)
         return say("Its notifications read again")
     if what == "reload":
         try:
             call(bus(), device_path(device_id), IFACE + ".device", "reloadPlugins")
         except GLib.Error as error:
-            return say(error.message, EXIT_FAILED, osd="")
+            return say("Its KDE Connect plugins did not reload", EXIT_FAILED, detail=error.message)
         return say("Reloaded its KDE Connect plugins")
     if what == "remount":
         return say("Its storage is mounted again") if remount(device_id) else say("The storage did not mount", EXIT_FAILED)
@@ -3842,7 +3863,7 @@ def device_fix(what, device_id, arg=""):
         if not serial:
             return say("Not reachable over adb", EXIT_FAILED)
         code, out = adb(["-s", serial, "shell"] + screen)
-        return say("Opened on the device") if code == 0 else say(out.strip() or "Did not open", EXIT_FAILED, osd="Did not open")
+        return say("Opened on the device") if code == 0 else say("Did not open", EXIT_FAILED, detail=out)
     if what == "relisten":
         # KDE Connect's notification listener on the device, unbound and bound
         # again: what a restart of the device does for it (#94, our #95).
@@ -3853,7 +3874,7 @@ def device_fix(what, device_id, arg=""):
         adb(["-s", serial, "shell", "cmd", "notification", "disallow_listener", LISTENER, user])
         time.sleep(1)
         code, out = adb(["-s", serial, "shell", "cmd", "notification", "allow_listener", LISTENER, user])
-        return say("KDE Connect listens to its notifications again") if code == 0 else say(out.strip() or "It did not work", EXIT_FAILED, osd="It did not work")
+        return say("KDE Connect listens to its notifications again") if code == 0 else say("KDE Connect still does not listen to its notifications", EXIT_FAILED, detail=out)
     if what == "restart-app":
         # The listener bound and live, and still nothing sent: the fault is in
         # KDE Connect's app on the device, and starting it again ends it (#559).
@@ -4351,7 +4372,7 @@ def bluetooth_fix(what, device_id, arg=""):
     try:
         subprocess.run([tool, "connect", address], capture_output=True, text=True, timeout=30)
     except (OSError, subprocess.TimeoutExpired) as error:
-        return say(str(error), EXIT_FAILED, osd="")
+        return say("It did not connect for calls", EXIT_FAILED, detail=str(error))
     for _ in range(10):
         if address in (read_telephony(bus()) or {}):
             return say("Connected for calls")
@@ -4961,9 +4982,11 @@ def wireless_fix(device_id):
     ok, message = wireless_on(addresses, screen_record(device_id).get("serial", ""),
                               announced=lambda: any(s["kind"] == "connect" and s["host"] in addresses for s in mdns_services()))
     if ok:
-        return say(message, osd="Wireless debugging is on")
-    # The bridge's own words show on the display; adb's answer does not.
-    return say(message, EXIT_FAILED, osd=message if message in (WIRELESS_USB, WIRELESS_ALLOW) else "It did not turn on")
+        return say("Wireless debugging is on")
+    if message in (WIRELESS_USB, WIRELESS_ALLOW):
+        return say(message, EXIT_FAILED, osd=message)
+    # adb's answer is the detail, never the toast (#754).
+    return say("It did not turn on", EXIT_FAILED, detail="" if message == "It did not turn on" else message)
 
 
 # ---- The screen's window: docked or tiled (Hyprland) ----
