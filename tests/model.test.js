@@ -1542,6 +1542,7 @@ test("first run: one card for this computer while KDE Connect is missing or stop
   assert.deepEqual(M.readyRows([]).map(r => [r.kind, r.checking]), [["ready", true]])
   const r = M.readyRows([{ key: "installed", ok: true }, { key: "running", ok: false }])[0]
   assert.deepEqual([r.installed, r.running, r.checking], [true, false, false])
+  assert.match(src, /^function readyRows\(/m, "dev/regression.sh greps this declaration to measure the first-run card")
 })
 
 test("screen and apps can be turned off per device: its switch, no problem, read from the profile", () => {

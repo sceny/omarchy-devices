@@ -465,7 +465,15 @@ class RegressionScript(unittest.TestCase):
         its Continue is not yet checked, never a fail; a candidate with the card is measured."""
         gate = "if grep -q '^function readyRows' Model.js; then"
         self.assertIn(gate, self.text)
-        self.assertRegex((ROOT / "Model.js").read_text(), r"(?m)^function readyRows\(")
+        # The harness judges any candidate's Model.js, so it never reads one here:
+        # the gate is run on both shapes, and tests/model.test.js holds Model.js to
+        # the declaration the gate greps.
+        test = gate.removeprefix("if ").removesuffix("; then")
+        for text, has in (("function readyRows(checks) {\n", True), ("function deviceSetup(o) {\n", False),
+                          ("  function readyRows(checks) {\n", False)):
+            with self.subTest(text=text), tempfile.TemporaryDirectory() as d:
+                (Path(d) / "Model.js").write_text(text)
+                self.assertEqual(subprocess.run(["bash", "-c", test], cwd=d).returncode == 0, has)
         with_card, without = self.text.split(gate)[1].split("\nfi\n")[0].split("\nelse\n")
         self.assertIn('measured "First run: Continue"', with_card)
         self.assertIn('not_yet "First run: Continue"', without)
