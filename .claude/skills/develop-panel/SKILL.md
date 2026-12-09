@@ -180,7 +180,9 @@ on the owner's screen.
 
 **A change that depends on the theme** (transparency, a theme colour, a
 surface such as `Color.popups`) is shot through a see-through theme too: the
-rig's default theme is opaque, and an opaque shot hides what shows through.
+rig's default theme is opaque on a flat dark desktop, where a see-through
+surface looks opaque. `theme see-through` lays a checkerboard wallpaper under
+the surfaces and fails unless a shot shows it; `theme opaque` takes it away.
 
 ```bash
 dev/sandbox dev rig theme see-through; "${IPC[@]}" open; sleep 1.2; dev/sandbox dev shot panel-see-through
