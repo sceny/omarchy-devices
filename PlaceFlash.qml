@@ -2,7 +2,7 @@ import QtQuick
 import qs.Commons
 import "Model.js" as Model
 
-// A place marked for a moment (a Keys group's Open lands on it): it fades in,
+// A place marked for a moment (a row landed on): it fades in,
 // holds, and fades out at the shared pace. It takes no click.
 Rectangle {
   id: flash

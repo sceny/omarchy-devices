@@ -3574,15 +3574,14 @@ function devicesListRows(snapshot, settings, lowPercent, hereOnly) {
   return rows
 }
 
-// The Keys overlay (#194, #352): every key the panel answers to, by where it
-// works, drawn over the page the user is on. A group names the place its
-// Open goes to (`place`: a page, and the section on the main page; none for
-// the groups that belong to no place) and the one line it shows folded.
+// The Keys overlay (#194, #352, #761): the keys the panel answers to, by
+// where they work, drawn in the panel's card over the page the user is on:
+// only the groups that page uses (KEYS_PAGES), one open at a time.
 // tests/keys.test.js fails the build when it drifts from the key handlers in
 // Panel.qml or from docs/use/keyboard.md.
 var KEYS_ROW = { kind: "keys", key: "keys", glyph: GLYPH.keyboard, label: "Keys", hint: "Every key, over the page you are on (?)" }
 var KEYS = [
-  { group: "Everywhere", place: null, summary: "Move, activate, back", keys: [
+  { group: "Everywhere", keys: [
     ["j k · ↑ ↓", "Move"],
     ["h l · ← →", "Sideways"],
     ["PgUp PgDn", "A page"],
@@ -3590,16 +3589,15 @@ var KEYS = [
     ["Tab Shift+Tab", "Next · previous panel"],
     ["Esc", "Back, then close"],
     ["0", "Home"]] },
-  { group: "Keys", place: null, summary: "Show, move, open", keys: [
+  { group: "Keys", keys: [
     ["?", "Show · hide"],
-    ["Shift+J Shift+K", "Next · previous group"],
-    ["Shift+O", "Open the group"]] },
-  { group: "Main page", place: { page: "main", section: "" }, summary: "Fold, edit, switch device", keys: [
+    ["Shift+J Shift+K · j k · ↓ ↑", "Next · previous group"]] },
+  { group: "Main page", keys: [
     ["c", "Fold the section"],
     ["m · a · s", "Messages · apps · Settings"],
     ["E", "Edit the page"],
     ["1–9 · Shift+H Shift+L", "Device · previous · next"]] },
-  { group: "Notifications", place: { page: "main", section: "notifications" }, summary: "Reply, dismiss, open", keys: [
+  { group: "Notifications", keys: [
     ["r", "Reply"],
     ["x", "Dismiss · a group on its title"],
     ["Shift+Delete", "Dismiss all"],
@@ -3607,33 +3605,33 @@ var KEYS = [
     ["e", "Show all of it"],
     ["o", "Open its app"],
     ["y", "Copy its code"]] },
-  { group: "Now playing", place: { page: "main", section: "media" }, summary: "Track, seek, volume", keys: [
+  { group: "Now playing", keys: [
     ["[ ]", "Previous · next"],
     [", .", "Seek 10 s"],
     ["- =", "Volume"]] },
-  { group: "Apps", place: { page: "main", section: "apps" }, summary: "Open, pin, sound", keys: [
+  { group: "Apps", keys: [
     ["Enter · Shift+Enter", "Open · pop out"],
     ["p", "Pin or unpin"],
     ["Shift+H Shift+L", "Move a pinned app"],
     ["x", "Forget from Recent"],
     ["v", "Where its sound plays"],
     ["o", "Screen and apps options"]] },
-  { group: "Messages", place: { page: "messages", section: "" }, summary: "Search, new, reply, contact", keys: [
+  { group: "Messages", keys: [
     ["/ · u", "Search · unread"],
     ["n · i", "New · reply"],
     ["c", "Open the contact"],
     ["g G", "First · last"]] },
-  { group: "Contacts", place: { page: "contacts", section: "" }, summary: "Search, refresh, message", keys: [
+  { group: "Contacts", keys: [
     ["/ · r", "Search · refresh"],
     ["g G", "First · last"],
     ["m", "Their conversation, else Messages"]] },
-  { group: "Editing and Settings", place: { page: "settings", section: "" }, summary: "Move, put back", keys: [
+  { group: "Editing and Settings", keys: [
     ["Shift+K Shift+J", "Move an item"],
     ["Esc", "Put back (editing)"]] }
 ]
-// One row per group: the cursor stops on the group's header, and its keys are
-// drawn beneath it as key caps. `caps` is a key line's tokens in order: a cap
-// each, and "·" between alternatives ("j k · ↑ ↓").
+// One row per group, its keys drawn beneath its name as key caps. `caps` is a
+// key line's tokens in order: a cap each, and "·" between alternatives
+// ("j k · ↑ ↓").
 function keyCaps(keys) {
   return String(keys).split(" ").filter(function(c) { return c !== "" })
 }
@@ -3656,31 +3654,46 @@ function keyTokens(keys) {
   }
   return out
 }
-function keysRows() {
-  return KEYS.map(function(g) {
-    return { kind: "keyGroup", key: g.group, group: g.group, summary: g.summary, place: g.place,
+// The groups each page uses, its own first: what the overlay lists there.
+// Every group of KEYS is on at least one page (tests/model.test.js).
+var KEYS_PAGES = {
+  main: ["Main page", "Notifications", "Now playing", "Apps", "Everywhere", "Keys"],
+  editing: ["Editing and Settings", "Main page", "Everywhere", "Keys"],
+  messages: ["Messages", "Everywhere", "Keys"],
+  contacts: ["Contacts", "Everywhere", "Keys"],
+  apps: ["Apps", "Everywhere", "Keys"],
+  settings: ["Editing and Settings", "Everywhere", "Keys"]
+}
+// Every group, or (`page`, a key of KEYS_PAGES) the ones that page uses, in its order.
+function keysRows(page) {
+  var names = page && KEYS_PAGES[page] ? KEYS_PAGES[page] : KEYS.map(function(g) { return g.group })
+  return names.map(function(name) {
+    var g = KEYS.filter(function(x) { return x.group === name })[0]
+    return { kind: "keyGroup", key: g.group, group: g.group,
              items: g.keys.map(function(k) { return { keys: k[0], caps: keyCaps(k[0]), tokens: keyTokens(k[0]), label: k[1] } }) }
   })
 }
-// The group for where the user is (`ctx`: page "main" | "messages" | "contacts"
-// | "apps" | "settings", editing, section: the main page's section holding the
-// cursor, or ""). Its index in KEYS.
-function keysGroupIndex(ctx) {
-  var name = "Main page"
-  if (ctx.page === "messages") name = "Messages"
-  else if (ctx.page === "contacts") name = "Contacts"
-  else if (ctx.page === "apps") name = "Apps"
-  else if (ctx.page === "settings" || ctx.editing) name = "Editing and Settings"
-  else if (ctx.section === "notifications" || ctx.section === "received") name = "Notifications"
-  else if (ctx.section === "media") name = "Now playing"
-  else if (ctx.section === "apps") name = "Apps"
-  for (var i = 0; i < KEYS.length; i++) if (KEYS[i].group === name) return i
-  return 0
+// Where the user is (`ctx`: page "main" | "messages" | "contacts" | "apps" |
+// "settings", editing, section: the main page's section holding the cursor,
+// or ""): the page's key in KEYS_PAGES, and the group the overlay opens on,
+// as an index in that page's list (the section's group on the main page,
+// else the page's own).
+function keysPage(ctx) {
+  if (ctx.page === "main" && ctx.editing) return "editing"
+  return KEYS_PAGES[ctx.page] ? ctx.page : "main"
 }
-// A group's Open: the tooltip (the caller adds the key through keyTip).
-function keysOpenLabel(group) { return "Open " + group }
-// How long the place Open lands on stays marked once it has settled; it fades
-// in and out at MOTION.
+function keysGroupIndex(ctx) {
+  var names = KEYS_PAGES[keysPage(ctx)]
+  var name = ""
+  if (keysPage(ctx) === "main") {
+    if (ctx.section === "notifications" || ctx.section === "received") name = "Notifications"
+    else if (ctx.section === "media") name = "Now playing"
+    else if (ctx.section === "apps") name = "Apps"
+  }
+  return Math.max(0, names.indexOf(name))
+}
+// How long a place landed on stays marked once it has settled (PlaceFlash);
+// it fades in and out at MOTION.
 var PLACE_FLASH_HOLD_MS = 700
 
 // Every row of the settings page, in one list so keyboard and mouse share a
@@ -4501,7 +4514,7 @@ var TIP_KEYS = {
   reply: "r", dismiss: "x", open: "o", forget: "x", copyCode: "y",
   prevPlayer: "h", nextPlayer: "l", mute: "m", sound: "v",
   pin: "p", unread: "u", newMessage: "n", refresh: "r", dismissAll: "Shift+Delete",
-  keysOpen: "Shift+O", first: "g", last: "G",
+  first: "g", last: "G",
   threadContact: "c", contactThread: "m"
 }
 function keyTip(label, id) {

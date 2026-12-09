@@ -614,23 +614,25 @@ test("keys page: one row per group, its keys as key caps, named in Back to", () 
   assert.ok(rows.some(r => r.items.some(i => i.keys === "?")), "the page names its own key")
 })
 
-test("keys overlay: each group names the place it opens, and the overlay opens where the user is", () => {
-  const rows = M.keysRows()
-  const sections = ["notifications", "media", "apps"]
-  for (const r of rows) {
-    if (r.place === null) { assert.ok(["Everywhere", "Keys"].includes(r.group), `${r.group} names no place`); continue }
-    assert.ok(["main", "messages", "contacts", "settings"].includes(r.place.page), `${r.group}: a known page`)
-    assert.ok(r.place.section === undefined || r.place.section === "" || (r.place.page === "main" && sections.includes(r.place.section)), `${r.group}: a section of the main page`)
-    assert.equal(M.keysOpenLabel(r.group), "Open " + r.group)
+test("keys overlay: each page lists its own groups, its own first, and opens where the user is", () => {
+  const names = M.KEYS.map(g => g.group)
+  for (const [page, list] of Object.entries(M.KEYS_PAGES)) {
+    assert.ok(list.every(n => names.includes(n)), `${page}: known groups`)
+    assert.equal(new Set(list).size, list.length, `${page}: each group once`)
+    assert.deepEqual(M.keysRows(page).map(r => r.group), list, `${page}: its rows in its order`)
   }
-  const at = ctx => rows[M.keysGroupIndex(ctx)].group
+  assert.ok(names.every(n => Object.values(M.KEYS_PAGES).some(l => l.includes(n))), "every group is on a page")
+  const at = ctx => M.keysRows(M.keysPage(ctx))[M.keysGroupIndex(ctx)].group
   assert.equal(at({ page: "main", editing: false, section: "" }), "Main page")
   assert.equal(at({ page: "main", editing: false, section: "notifications" }), "Notifications")
   assert.equal(at({ page: "main", editing: false, section: "media" }), "Now playing")
+  assert.equal(at({ page: "main", editing: false, section: "apps" }), "Apps")
   assert.equal(at({ page: "messages", editing: false, section: "" }), "Messages")
   assert.equal(at({ page: "contacts", editing: false, section: "" }), "Contacts")
-  assert.equal(at({ page: "main", editing: true, section: "" }), "Editing and Settings")
+  assert.equal(at({ page: "apps", editing: false, section: "" }), "Apps")
+  assert.equal(at({ page: "main", editing: true, section: "notifications" }), "Editing and Settings")
   assert.equal(at({ page: "settings", editing: false, section: "" }), "Editing and Settings")
+  assert.ok(!M.keysRows("messages").some(r => r.group === "Now playing"), "a page lists only what it uses")
 })
 
 test("key caps: one token each, the dot between alternatives", () => {

@@ -23,19 +23,19 @@ field, so a stray keystroke never becomes a sent text.
 | `v` | Where an open app's sound plays |
 | `r` | Refresh (Contacts) |
 | `1`–`9` · `Shift+H` `Shift+L` | Switch device · previous · next device, or move a pinned app |
-| `Shift+K` `Shift+J` | Move a section, a device, a shortcut · with the Keys list open, its previous · next group |
-| `Shift+O` | With the Keys list open, go to the group's place |
-| `?` | Keys: every key, over the page you are on |
+| `Shift+K` `Shift+J` | Move a section, a device, a shortcut · with Keys open, open its previous · next group |
+| `?` | Keys: the page's keys, in the panel |
 
 Esc and the back arrow go back to where you came from: from a text started
 on a contact, to that contact. Home shows once you are two pages deep, left
 of the back arrow.
 
-`?` lists them over the page you are on, with the group for where you are
-unfolded; the right-click menu and the last row in Settings open it too. The
-page keeps its keys, so you can try one with the list open. Each group's
-**Open** (or `Shift+O`) goes to that page or section, closes the list and
-marks the place for a moment. `?` or Esc closes it.
+`?` shows the keys of the page you are on in the panel, in place of the
+page, with that page's group open. One group is open at a time; `Shift+J`,
+`Shift+K`, the arrows or a click on a group's name opens another. The
+right-click menu and the last row in Settings open it too. While it shows,
+the page's own keys wait; `?` or Esc closes it and the page is back as you
+left it.
 
 Each page lists its own: [The panel](panel.md), [Messages](messages.md),
 [Apps](apps.md), [Make it yours](edit.md).

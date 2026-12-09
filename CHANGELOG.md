@@ -10,7 +10,7 @@ GitHub release with these notes.
 
 ### Changes
 
-- [#727](https://github.com/sceny/omarchy-devices/issues/727) Keys overlay: drawn as Omarchy's own shortcut sheets (a title with how it closes, each description on the left and its keys as caps on the right, "/" between alternatives), on Omarchy's popups surface so it follows the theme's transparency, with the page dimmed under it. Its groups fold and open their places as before.
+- [#727](https://github.com/sceny/omarchy-devices/issues/727), [#761](https://github.com/sceny/omarchy-devices/issues/761) Keys overlay: the keys of the page you are on, inside the panel's card, drawn as Omarchy's own shortcut sheets: a title with how it closes, each group's name in muted capitals, each description on the left and its keys as bordered caps on the right, "/" between alternatives, at the body size. The card widens to fit it and the page fades out under it, so the card's background (the theme's transparency) is all that shows behind the keys. Only one group is open, the page's own when it opens; `Shift+J` / `Shift+K`, the arrows or a click on a name opens another and folds the one before. While it shows, the page's own keys wait; `?` or Esc closes it and the page is back as it was. The groups' summaries and *Open* (`Shift+O`) are gone.
 
 ### Security
 
