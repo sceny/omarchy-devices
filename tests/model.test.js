@@ -241,6 +241,10 @@ test("messages: the demo's threads without the contacts permission show numbers"
   assert.equal(bare.length, threads.length)
   for (const t of bare) assert.equal(M.threadTitle(t.names, t.addresses), M.threadTitle([], t.addresses))
   assert.ok(threads.some(t => t.names.some(n => n)), "the demo's threads are named with the permission")
+  const group = bare.find(t => t.group), named = threads.find(t => t.group)
+  assert.ok(/^Priya: /.test(named.snippet), "the group's snippet names its sender with the permission")
+  assert.equal(group.snippet, "+1 514-555-0141: " + named.snippet.slice("Priya: ".length))
+  for (const t of bare) assert.ok(!threads.some(o => o.names.some(n => n && t.snippet.indexOf(n + ": ") === 0)), t.snippet)
   assert.ok(M.demoFeatures("ask").permissions.contacts === false && M.demoFeatures("").permissions.contacts === true)
 })
 
