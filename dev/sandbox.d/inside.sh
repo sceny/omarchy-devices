@@ -194,7 +194,10 @@ rig-ci)
   ;;
 script)
   # Exits 0 only when the rig came up and the QA script exited 0.
-  [[ -r /in/script.sh ]] || exit "$E_PREPARE"
+  [[ -r /in/script.sh ]] || {
+    echo "no /in/script.sh: the host mounted no script" >"$OUT/logs/$UNIT.prepare.log"
+    exit "$E_PREPARE"
+  }
   git_tree || exit "$E_PREPARE"
   add_rig || exit "$E_PREPARE"
   unpack_base || exit "$E_PREPARE"
