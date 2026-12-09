@@ -451,6 +451,17 @@ finding blocks the pull request.
   title is taller than `FoldToggle.headerHeight`. Each fails naming file:line.
   Tests: `tests/test_panel_rules.py` (`NothingScriptedFocusesAField`,
   `ShippedQml`, `PlantedCases`).
+- An owner-requested change to what the panel or the bar shows carries, on
+  its review task, the demo screenshot of the head under review and one line
+  on how to reach it in the panel (the key or the click); a change that
+  depends on the theme (transparency, a theme colour, a theme surface) also
+  carries the shot through a see-through theme (`dev/rig theme
+  see-through`) or a `Not verified:` line saying why not
+  (`.claude/skills/develop-panel/`, *Look at it*). A missing picture or line
+  fails the review. The picture and the line stay on the task, never on
+  GitHub.
+  manual: whether a change is owner-requested and changes what is shown is
+  read from the task, which a script on the diff cannot see.
 - When a PR changes `.github/workflows/` or `dev/counting-review-check`, read
   whether it changes what judges it: the check's steps, its trigger, or the
   rule that reads a review.

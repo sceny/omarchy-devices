@@ -25,6 +25,8 @@
 #   dev/rig adopt [--owner PID|none] [--ttl SECONDS]
 #                                        give a running rig a new owner and a fresh TTL
 #   dev/rig logs [shell|compositor|emulator|kdeconnectd|bus|adb|keeper|stubs]
+#   dev/rig theme see-through|opaque     the shell's surfaces see-through over a checkerboard,
+#                                        or the opaque default on its flat desktop
 #   dev/rig exec -- <command...>         run a command inside the rig (sandbox, bus, namespace)
 #   dev/rig verify-clean                 prove no rig has left anything behind
 #   dev/rig probe -- <command...>        one-off probe in a private runtime dir, cores off
@@ -729,6 +731,87 @@ cmd_logs() {
   esac
 }
 
+# ------------------------------------------------------------------- theme ----
+
+# The shell reads the machine's ~/.config/omarchy/shell.toml over the theme's
+# own and watches it, so a change shows at once. The rig's desktop is flat and
+# dark, where a see-through surface looks the same as an opaque one, so
+# see-through also lays a checkerboard wallpaper under the surfaces, through
+# the shell's own background (its link and its `background` IPC), and fails
+# unless a shot shows it. Opaque takes both away again.
+rig_backdrop_shows() {
+  # rig_backdrop_shows <shot.png> — a row near the bottom, below the panel,
+  # shows the checkerboard's light squares; a flat desktop has none.
+  python3 -I - "$1" <<'PY'
+import sys
+
+import gi
+
+gi.require_version("GdkPixbuf", "2.0")
+from gi.repository import GdkPixbuf
+
+pb = GdkPixbuf.Pixbuf.new_from_file(sys.argv[1])
+w, n, stride, px = pb.get_width(), pb.get_n_channels(), pb.get_rowstride(), pb.get_pixels()
+row = (pb.get_height() - 40) * stride
+xs = range(0, w, 4)
+light = sum(1 for x in xs if min(px[row + x * n:row + x * n + 3]) > 110)
+sys.exit(0 if light >= 0.3 * len(xs) else 1)
+PY
+}
+
+cmd_theme() {
+  rig_select || rig_die "no rig for this owner"
+  rig_export_env
+  rig_guard_sandbox
+  rig_guard_nested_shell
+  rig_guard_nested_display
+  local file="$RIG_HOME/.config/omarchy/shell.toml"
+  local link="$XDG_STATE_HOME/omarchy/current/background"
+  local backdrop="$XDG_CACHE_HOME/rig-backdrop.png" shot="$RIG_EVIDENCE/theme-backdrop.png"
+  case ${1:-} in
+  see-through)
+    mkdir -p "${file%/*}" "${link%/*}" "${backdrop%/*}" "$RIG_EVIDENCE" || rig_die "theme: cannot make its folders"
+    cat >"$file" <<'TOML' || rig_die "theme: cannot write $file"
+[bar]
+background-alpha = 0.6
+
+[popups]
+background-alpha = 0.6
+
+[menu]
+background-alpha = 0.6
+scrim-alpha = 0.3
+
+[tooltip]
+background-alpha = 0.6
+
+[notifications]
+background-alpha = 0.6
+TOML
+    [[ -s $backdrop ]] || ffmpeg -loglevel error -y -f lavfi \
+      -i "nullsrc=s=1280x720,geq=lum='if(mod(floor(X/80)+floor(Y/80),2),150,60)':cb=128:cr=128" \
+      -frames:v 1 "$backdrop" || rig_die "theme: ffmpeg could not draw the backdrop"
+    ln -sfn "$backdrop" "$link" || rig_die "theme: cannot link $link"
+    rig_background "$backdrop" || rig_die "theme: the shell's background did not answer"
+    local deadline=$((SECONDS + 5))
+    until rig_grim_wait "$shot" && rig_backdrop_shows "$shot"; do
+      ((SECONDS < deadline)) || rig_die "theme: the backdrop does not show behind the shell ($shot)"
+      sleep 0.3
+    done
+    rig_ok "theme: see-through surfaces (alpha 0.6) over a checkerboard"
+    ;;
+  opaque)
+    rm -f "$file" "$link"
+    # The link's own path, now gone: the flat desktop the rig starts with.
+    rig_background "$link" || rig_die "theme: the shell's background did not answer"
+    rig_ok "theme: the rig's opaque default"
+    ;;
+  *) rig_die "theme: see-through | opaque" ;;
+  esac
+}
+
+rig_background() { timeout 8 qs -p "$RIG_OMARCHY_PATH/shell" ipc call background setInstant "$1" >/dev/null; }
+
 # -------------------------------------------------------------------- exec ----
 
 cmd_exec() {
@@ -780,6 +863,7 @@ ps) cmd_ps "$@" ;;
 reap) cmd_reap "$@" ;;
 adopt) cmd_adopt "$@" ;;
 logs) cmd_logs "$@" ;;
+theme) cmd_theme "$@" ;;
 exec) cmd_exec "$@" ;;
 probe) cmd_probe "$@" ;;
 verify-clean) cmd_verify_clean "$@" ;;
