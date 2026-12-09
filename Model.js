@@ -3574,9 +3574,9 @@ function devicesListRows(snapshot, settings, lowPercent, hereOnly) {
   return rows
 }
 
-// The Keys overlay (#194, #352, #761): every key the panel answers to, by
-// where it works, drawn as one sheet over the page the user is on, every
-// group open under its name.
+// The Keys overlay (#194, #352, #761): the keys the panel answers to, by
+// where they work, drawn in the panel's card over the page the user is on:
+// only the groups that page uses (KEYS_PAGES), one open at a time.
 // tests/keys.test.js fails the build when it drifts from the key handlers in
 // Panel.qml or from docs/use/keyboard.md.
 var KEYS_ROW = { kind: "keys", key: "keys", glyph: GLYPH.keyboard, label: "Keys", hint: "Every key, over the page you are on (?)" }
@@ -3654,26 +3654,43 @@ function keyTokens(keys) {
   }
   return out
 }
-function keysRows() {
-  return KEYS.map(function(g) {
+// The groups each page uses, its own first: what the overlay lists there.
+// Every group of KEYS is on at least one page (tests/model.test.js).
+var KEYS_PAGES = {
+  main: ["Main page", "Notifications", "Now playing", "Apps", "Everywhere", "Keys"],
+  editing: ["Editing and Settings", "Main page", "Everywhere", "Keys"],
+  messages: ["Messages", "Everywhere", "Keys"],
+  contacts: ["Contacts", "Everywhere", "Keys"],
+  apps: ["Apps", "Everywhere", "Keys"],
+  settings: ["Editing and Settings", "Everywhere", "Keys"]
+}
+// Every group, or (`page`, a key of KEYS_PAGES) the ones that page uses, in its order.
+function keysRows(page) {
+  var names = page && KEYS_PAGES[page] ? KEYS_PAGES[page] : KEYS.map(function(g) { return g.group })
+  return names.map(function(name) {
+    var g = KEYS.filter(function(x) { return x.group === name })[0]
     return { kind: "keyGroup", key: g.group, group: g.group,
              items: g.keys.map(function(k) { return { keys: k[0], caps: keyCaps(k[0]), tokens: keyTokens(k[0]), label: k[1] } }) }
   })
 }
-// The group for where the user is (`ctx`: page "main" | "messages" | "contacts"
-// | "apps" | "settings", editing, section: the main page's section holding the
-// cursor, or ""). Its index in KEYS.
+// Where the user is (`ctx`: page "main" | "messages" | "contacts" | "apps" |
+// "settings", editing, section: the main page's section holding the cursor,
+// or ""): the page's key in KEYS_PAGES, and the group the overlay opens on,
+// as an index in that page's list (the section's group on the main page,
+// else the page's own).
+function keysPage(ctx) {
+  if (ctx.page === "main" && ctx.editing) return "editing"
+  return KEYS_PAGES[ctx.page] ? ctx.page : "main"
+}
 function keysGroupIndex(ctx) {
-  var name = "Main page"
-  if (ctx.page === "messages") name = "Messages"
-  else if (ctx.page === "contacts") name = "Contacts"
-  else if (ctx.page === "apps") name = "Apps"
-  else if (ctx.page === "settings" || ctx.editing) name = "Editing and Settings"
-  else if (ctx.section === "notifications" || ctx.section === "received") name = "Notifications"
-  else if (ctx.section === "media") name = "Now playing"
-  else if (ctx.section === "apps") name = "Apps"
-  for (var i = 0; i < KEYS.length; i++) if (KEYS[i].group === name) return i
-  return 0
+  var names = KEYS_PAGES[keysPage(ctx)]
+  var name = ""
+  if (keysPage(ctx) === "main") {
+    if (ctx.section === "notifications" || ctx.section === "received") name = "Notifications"
+    else if (ctx.section === "media") name = "Now playing"
+    else if (ctx.section === "apps") name = "Apps"
+  }
+  return Math.max(0, names.indexOf(name))
 }
 // How long a place landed on stays marked once it has settled (PlaceFlash);
 // it fades in and out at MOTION.

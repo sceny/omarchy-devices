@@ -23,17 +23,18 @@ field, so a stray keystroke never becomes a sent text.
 | `v` | Where an open app's sound plays |
 | `r` | Refresh (Contacts) |
 | `1`–`9` · `Shift+H` `Shift+L` | Switch device · previous · next device, or move a pinned app |
-| `Shift+K` `Shift+J` | Move a section, a device, a shortcut · with the Keys list open, its previous · next group |
+| `Shift+K` `Shift+J` | Move a section, a device, a shortcut · with the Keys list open, open its previous · next group |
 | `?` | Keys: every key, over the page you are on |
 
 Esc and the back arrow go back to where you came from: from a text started
 on a contact, to that contact. Home shows once you are two pages deep, left
 of the back arrow.
 
-`?` lists them all on one sheet over the page you are on, scrolled to the
-group for where you are; the right-click menu and the last row in Settings
-open it too. The page keeps its keys, so you can try one with the list open.
-`?`, Esc or a click beside the sheet closes it.
+`?` lists them on one sheet in the middle of the screen, one group open at
+a time; `Shift+J`, `Shift+K` or a click on a group's name opens another. The
+right-click menu and the last row in Settings open it too. The page keeps its
+keys, so you can try one with the list open. `?`, Esc or a click beside the
+sheet closes it.
 
 Each page lists its own: [The panel](panel.md), [Messages](messages.md),
 [Apps](apps.md), [Make it yours](edit.md).

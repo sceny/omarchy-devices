@@ -403,22 +403,30 @@ Panel {
   // The page's width, plus its margins on both sides (pageGutter).
   // Messages and Contacts are the same two panes in the same box, so going
   // from one to the other moves the pages and leaves the card where it is.
-  readonly property real targetCardWidth: screenOpeningRect ? screenOpeningRect.w
+  readonly property real pageCardWidth: screenOpeningRect ? screenOpeningRect.w
     : panel.fittedContentWidth((showMessages || showContacts ? Style.space(880) : showAppsPage ? Style.space(640) : Style.space(400)) + 2 * pageGutter)
+  // The Keys overlay widens the card to Omarchy's sheets' width, at most 60%
+  // of the screen, never narrower than the page; the page keeps its own
+  // width under it (pageCardWidth).
+  readonly property real targetCardWidth: keysOpen && !screenOpeningRect
+    ? Math.max(pageCardWidth, panel.fittedContentWidth(keysSheet.sheetWidth + panel.padding * 2, panel.screenW * 0.6))
+    : pageCardWidth
   // The margin every page keeps on both sides, wide enough for the scroll
   // bar (about 7 px, drawn at the right edge) and a gap: when the bar shows,
   // nothing is under it, and nothing shifts when it comes or goes.
   readonly property real pageGutter: Style.space(12)
   // No cap of our own: KeyboardPanel already clamps to what fits on screen.
-  readonly property real targetCardHeight: screenOpeningRect ? screenOpeningRect.h : panel.fittedContentHeight(column.implicitHeight)
+  readonly property real targetCardHeight: screenOpeningRect ? screenOpeningRect.h
+    : keysOpen ? panel.fittedContentHeight(keysSheet.implicitHeight, panel.screenH * 0.85)
+    : panel.fittedContentHeight(column.implicitHeight)
   property real cardWidth: targetCardWidth
   property real cardHeight: targetCardHeight
   Behavior on cardWidth {
-    enabled: pageSwap.running || deviceSwap.running || previewSwap.running || root.cardMorphing
+    enabled: pageSwap.running || deviceSwap.running || previewSwap.running || keysResize.running || root.cardMorphing
     NumberAnimation { duration: Model.MOTION.inMs * root.motion; easing.type: Easing.OutCubic }
   }
   Behavior on cardHeight {
-    enabled: pageSwap.running || deviceSwap.running || previewSwap.running || root.cardMorphing
+    enabled: pageSwap.running || deviceSwap.running || previewSwap.running || keysResize.running || root.cardMorphing
     NumberAnimation { duration: Model.MOTION.inMs * root.motion; easing.type: Easing.OutCubic }
   }
 
@@ -1342,30 +1350,46 @@ Panel {
     if (!settingsOpen) openSettings()
     openScope("addDevice")
   }
-  // Every key the panel answers to (#194, #352, #761): a sheet over the
-  // page the user is on, from ? , the page menu or its row in Settings. The
-  // page under it keeps its keys, so they can be tried; the sheet is not a
-  // page on the stack. Every group shows; it opens scrolled to the group for
-  // where the user is and follows them while they move. Shift+J / Shift+K go
-  // to the next or previous group, ? and Esc close it.
+  // Every key the panel answers to (#194, #352, #761): an overlay in the
+  // card over the page the user is on, from ? , the page menu or its row in
+  // Settings. It lists only the groups that page uses (Model.KEYS_PAGES) and
+  // opens on the one for where the user is, open, the others folded to their
+  // name; Shift+J / Shift+K or a click on a name open another and fold the one
+  // before, and it follows the user to another page. The page keeps its keys
+  // and fades out under it, so nothing of it mixes with the keys; the card
+  // widens and fits it at Model.MOTION. It is not a page on the stack. ? and
+  // Esc close it.
   property bool keysOpen: false
   property int keysCursor: 0
-  readonly property var keysGroups: Model.keysRows()
-  readonly property int keysPlaceIndex: Model.keysGroupIndex({
+  readonly property var keysCtx: ({
     page: settingsOpen ? "settings" : messagesOpen ? "messages" : contactsOpen ? "contacts" : appsOpen ? "apps" : "main",
     editing: editing, section: mainView && cursorActive ? focusSection : "" })
-  onKeysPlaceIndexChanged: if (keysOpen) keysCursor = keysPlaceIndex
+  readonly property string keysPage: Model.keysPage(keysCtx)
+  readonly property var keysGroups: Model.keysRows(keysPage)
+  readonly property int keysPlaceIndex: Model.keysGroupIndex(keysCtx)
+  readonly property string keysPlace: keysPage + ":" + keysPlaceIndex
+  onKeysPlaceChanged: if (keysOpen) keysCursor = keysPlaceIndex
   function openKeys() {
     if (keysOpen) return
     keysCursor = keysPlaceIndex
+    keysResize.restart()
     keysOpen = true
   }
-  function closeKeys() { keysOpen = false }
+  function closeKeys() {
+    if (!keysOpen) return
+    keysResize.restart()
+    keysOpen = false
+  }
   function toggleKeys() { if (keysOpen) closeKeys(); else openKeys() }
   function keysMove(step) { keysCursor = Math.max(0, Math.min(keysGroups.length - 1, keysCursor + step)) }
+  function keysClicked(i) { if (i >= 0 && i < keysGroups.length) keysCursor = i }
   function keysInfo() {
-    return JSON.stringify({ open: keysOpen, cursor: keysCursor, here: keysPlaceIndex, group: keysGroups[keysCursor].group })
+    return JSON.stringify({ open: keysOpen, page: keysPage, groups: keysGroups.map(function(g) { return g.group }),
+                            cursor: keysCursor, here: keysPlaceIndex, group: keysGroups[keysCursor] ? keysGroups[keysCursor].group : "",
+                            card: { width: Math.round(cardWidth), height: Math.round(cardHeight) } })
   }
+  // The card growing to the overlay or back: its size animates for as long.
+  PauseAnimation { id: keysResize; duration: Model.MOTION.inMs * root.motion }
   // A pairing on Add a device that completes: its card says so in place
   // (✓ Paired with …) for a moment, then the panel goes to the device's
   // page. No toast: the card and the page say it. Adding another is the
@@ -3102,11 +3126,13 @@ Panel {
     function navInfo(): string { return root.navInfo() }
     function goHome(): string { root.goHome(); return root.navInfo() }
     function goBack(): string { root.backOrClose(); return root.navInfo() }
-    // The Keys overlay, for checks: toggle it, or move through its groups as
-    // Shift+J / Shift+K do. Each answers keysInfo.
+    // The Keys overlay, for checks: toggle it, move through its groups as
+    // Shift+J / Shift+K do, or open one as a click on its name does. Each
+    // answers keysInfo.
     function keys(): string { root.toggleKeys(); return root.keysInfo() }
     function keysInfo(): string { return root.keysInfo() }
     function keysMove(step: int): string { root.keysMove(step); return root.keysInfo() }
+    function keysClick(i: int): string { root.keysClicked(i); return root.keysInfo() }
     // For checking the transitions: open a page as a click would (a push).
     function page(name: string): string {
       if (name === "settings") root.openSettings()
@@ -3896,7 +3922,7 @@ Panel {
         // Home: the start, from two pages deep. Esc never means Home.
         if (t === Model.HOME_KEY) { root.goHome(); return }
         if (t === "?") { root.toggleKeys(); return }
-        // While Keys shows: Shift+J / Shift+K go to its next or previous group.
+        // While Keys shows: Shift+J / Shift+K open its next or previous group.
         if (root.keysOpen && (t === "J" || t === "K")) { root.keysMove(t === "J" ? 1 : -1); return }
         if (root.contactsOpen) {
           if (!contactsView) return
@@ -4052,28 +4078,21 @@ Panel {
         }
       }
 
-      // ---- Keys (#352, #761): every key, as a sheet centred on the monitor
-      //      over the panel. It lives on the panel's full-screen layer
-      //      surface, outside the card; the page under it keeps the keyboard,
-      //      so a key can be tried while the list stays in reach ----
+      // ---- Keys (#352, #761): the page's keys, in the card over the page,
+      //      which fades out under it (panelFlick). The page keeps the
+      //      keyboard, so a key can be tried while the list stays in reach ----
       KeysOverlay {
         id: keysSheet
-        // The window's own root item: the whole monitor, above the card.
-        Component.onCompleted: { var p = keyCatcher; while (p.parent) p = p.parent; parent = p }
         anchors.fill: parent
-        z: 100
+        z: 10
         groups: root.keysGroups
         shown: root.keysOpen
         cursor: root.keysCursor
         motion: root.motion
         animate: root.keysOpen && opacity > 0.99
         foreground: root.foreground
-        // Omarchy's popups surface and scrim: they follow the theme's transparency.
-        surface: Color.popups.background
-        scrim: Color.menu.scrim
         fontFamily: root.fontFamily
-        minWidth: root.cardWidth
-        onCloseRequested: root.closeKeys()
+        onGroupClicked: function(i) { root.keysClicked(i) }
       }
 
       // While it shows, the rest of the panel takes no click (another fix
@@ -4510,10 +4529,13 @@ Panel {
         id: panelFlick
         WheelGlide { flickable: panelFlick; motion: root.motion }
         anchors.fill: parent
-        // The screen opening: the page gives way to the waiting window.
-        opacity: root.screenOpening ? 0 : 1
-        visible: opacity > 0
-        Behavior on opacity { NumberAnimation { duration: (root.screenOpening ? Model.MOTION.outMs : Model.MOTION.inMs) * root.motion; easing.type: Easing.OutCubic } }
+        // The screen opening: the page gives way to the waiting window. The
+        // Keys overlay: the page fades out under it, still laid out (a hidden
+        // page measures nothing), so it comes back as it was.
+        readonly property bool givesWay: root.screenOpening || root.keysOpen
+        opacity: givesWay ? 0 : 1
+        visible: opacity > 0 || root.keysOpen
+        Behavior on opacity { NumberAnimation { duration: (panelFlick.givesWay ? Model.MOTION.outMs : Model.MOTION.inMs) * root.motion; easing.type: Easing.OutCubic } }
         contentWidth: width
         contentHeight: column.implicitHeight
         clip: true
@@ -4556,7 +4578,7 @@ Panel {
           x: root.pageGutter
           // Laid out at the card's final width while the card itself is still
           // animating, so the page never re-flows during a page change.
-          width: panelFlick.width + (root.targetCardWidth - root.cardWidth) - 2 * root.pageGutter
+          width: panelFlick.width + (root.pageCardWidth - root.cardWidth) - 2 * root.pageGutter
           spacing: Style.space(12)
 
           // ---- Preview: says the phone is a demo, with the way back ----
