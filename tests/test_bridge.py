@@ -1651,6 +1651,54 @@ class StorageChild(unittest.TestCase):
             self.assertEqual(bridge.save_file("dev", path, "Pixel 8"), bridge.EXIT_FAILED)
         self.assertEqual(asked, ["open", "open", "save"])
 
+    def stalling_child(self, args):
+        """The bridge's own storage child, its read of the device's file
+        answering one chunk and then never again, as a mount that stops
+        answering mid-copy does."""
+        code = ("import importlib.machinery, importlib.util, sys, time\n"
+                "loader = importlib.machinery.SourceFileLoader('b', %r)\n"
+                "b = importlib.util.module_from_spec(importlib.util.spec_from_loader('b', loader))\n"
+                "loader.exec_module(b)\n"
+                "class Stalls:\n"
+                "    def __init__(self, path, root): self.f, self.reads = open(path, 'rb'), 0\n"
+                "    def fileno(self): return self.f.fileno()\n"
+                "    def read(self, n):\n"
+                "        self.reads += 1\n"
+                "        if self.reads > 1: time.sleep(600)\n"
+                "        return self.f.read(4)\n"
+                "    def __enter__(self): return self\n"
+                "    def __exit__(self, *exc): self.f.close()\n"
+                "b.open_in_storage = Stalls\n"
+                "sys.exit(b.storage_copy(sys.argv[1:]))\n") % os.path.abspath(BRIDGE)
+        return [sys.executable, "-c", code] + list(args)
+
+    def test_a_copy_killed_on_a_stall_leaves_nothing(self):
+        with tempfile.TemporaryDirectory() as d:
+            src = os.path.join(d, "IMG.jpg")
+            open(src, "wb").write(b"x" * 100)
+            pictures = os.path.join(d, "Pictures")
+            os.makedirs(pictures)
+            with mock.patch.dict(os.environ, {"XDG_CACHE_HOME": os.path.join(d, "cache")}):
+                for args in (["save", d, src, pictures], ["open", d, src]):
+                    with self.assertRaises(OSError, msg=args[0]) as raised:
+                        bridge.storage_child(args, stall=1, cmd=self.stalling_child(args))
+                    self.assertEqual(raised.exception.errno, errno.ETIMEDOUT)
+                folder = bridge.storage_part(["open", d, src])
+                self.assertEqual(os.listdir(pictures), [], "no part file left in Pictures")
+                self.assertEqual(os.listdir(folder), [], "no part file left in the open cache")
+
+    def test_only_the_writer_s_part_file_is_removed(self):
+        with tempfile.TemporaryDirectory() as d:
+            mine = os.path.join(d, ".IMG.jpg.abc.part")
+            theirs = [os.path.join(d, "IMG.jpg"), os.path.join(d, "sub", ".a.part"), os.path.join(d, ".notes")]
+            os.makedirs(os.path.join(d, "sub"))
+            for path in [mine] + theirs:
+                open(path, "w").write("x")
+            out = "".join("part %s\n" % bridge.json.dumps(p) for p in [mine] + theirs + ["/etc/hostname"])
+            bridge.remove_part(out.encode() + b"part {\n+\n", ["save", d, "/x/IMG.jpg", d])
+            self.assertFalse(os.path.exists(mine))
+            self.assertTrue(all(os.path.exists(p) for p in theirs))
+
 
 class OpenPicturesSafely(unittest.TestCase):
     """A picture from the device (the gallery, a received one) opens as a
@@ -2825,12 +2873,37 @@ class StorageRoot(unittest.TestCase):
                  "no such device": ("dev1", {"error": True}, True),
                  "no mount point": ("dev1", {"point": ""}, True),
                  "the root of the computer": ("dev1", {"point": "/"}, True),
+                 "the root by another name": ("dev1", {"point": "/tmp/.."}, True),
+                 "the root by two slashes": ("dev1", {"point": "//"}, True),
                  "a relative point": ("dev1", {"point": "run/dev1"}, True),
                  "not mounted or not answering": ("dev1", {"point": "/run/user/1/dev1"}, False)}
         for what, (device, daemon, mounted) in cases.items():
             with self.assertRaises(OSError, msg=what) as raised:
                 bridge.device_storage_root(device, self.conn(**daemon), self.runs(mounted))
             self.assertEqual(raised.exception.errno, errno.ENODEV, what)
+
+    def test_the_mount_is_never_touched_in_the_bridge_own_process(self):
+        point = "/run/user/1/dev1"
+        asked = []
+        real_lstat, real_stat = os.lstat, os.stat
+
+        def guard(real):
+            def stat(path, *args, **kwargs):
+                if os.fspath(path).startswith(point):
+                    raise AssertionError("the mount point stat in the bridge's own process")
+                return real(path, *args, **kwargs)
+            return stat
+
+        def run(cmd, **kw):
+            asked.append(cmd)
+
+            class Done:
+                returncode = 0
+            return Done()
+        with mock.patch.object(bridge.os, "lstat", guard(real_lstat)), \
+                mock.patch.object(bridge.os, "stat", guard(real_stat)):
+            self.assertEqual(bridge.device_storage_root("dev1", self.conn(point), run), point)
+        self.assertTrue(asked and all(cmd[:2] == ["timeout", "3"] for cmd in asked), "asked only in children")
 
     def test_every_verb_asks_the_device_for_its_root(self):
         asked = []
@@ -2866,7 +2939,11 @@ class StorageWritesGoThroughTheWriter(unittest.TestCase):
     computer's disk only through `copy_bounded`. Each function that opens
     the storage (`open_in_storage`) gives it a root, writes nothing itself,
     and hands the open file to `copy_bounded` and nowhere else (its size
-    through `os.fstat(source.fileno())` aside)."""
+    through `os.fstat(source.fileno())` aside). `open_in_storage` is named
+    only as that call, `with open_in_storage(path, root) as source` in a
+    plain `def`: a reference held, passed or reached any other way (a
+    lambda, an `async def`, an attribute, a string) could route around the
+    writer."""
 
     WRITES = {"write", "writelines", "sendfile", "copy_file_range", "splice", "copyfileobj", "copyfile",
               "copy", "copy2", "link", "replace", "rename", "symlink", "truncate"}
@@ -2874,6 +2951,19 @@ class StorageWritesGoThroughTheWriter(unittest.TestCase):
     def problems(self, text, name="bin/kdeconnect-bridge"):
         tree = ast.parse(text)
         found = []
+        direct = {id(item.context_expr.func) for fn in ast.walk(tree) if isinstance(fn, ast.FunctionDef)
+                  for w in ast.walk(fn) if isinstance(w, ast.With) for item in w.items
+                  if isinstance(item.context_expr, ast.Call) and isinstance(item.context_expr.func, ast.Name)
+                  and item.context_expr.func.id == "open_in_storage"}
+        for n in ast.walk(tree):
+            named = (isinstance(n, ast.Name) and n.id == "open_in_storage") \
+                or (isinstance(n, ast.Attribute) and n.attr == "open_in_storage") \
+                or (isinstance(n, ast.Constant) and n.value == "open_in_storage") \
+                or (isinstance(n, ast.alias) and "open_in_storage" in (n.name, n.asname)) \
+                or (isinstance(n, ast.AsyncFunctionDef) and n.name == "open_in_storage")
+            if named and id(n) not in direct:
+                found.append("%s:%d open_in_storage named other than as `with open_in_storage(...) as`"
+                             % (name, getattr(n, "lineno", 0)))
         for fn in ast.walk(tree):
             if not isinstance(fn, ast.FunctionDef):
                 continue
@@ -2930,6 +3020,14 @@ class StorageWritesGoThroughTheWriter(unittest.TestCase):
             "read and handed on": "def a(path):\n    with open_in_storage(path, r) as source:\n        data = source.read()\n        return copy_bounded(source, t, 1)\n",
             "not in a with": "def a(path):\n    source = open_in_storage(path, r)\n    return copy_bounded(source, t, 1)\n",
             "a rename beside it": "def a(path):\n    with open_in_storage(path, r) as source:\n        copy_bounded(source, t, 1)\n        os.rename(t, u)\n",
+            "held under another name": "def a(path):\n    f = open_in_storage\n    with f(path, r) as source:\n        source.read()\n",
+            "passed on": "def a(path):\n    return helper(open_in_storage, path)\n",
+            "in a lambda": "opened = lambda path: open_in_storage(path, r)\n",
+            "in an async def": "async def a(path):\n    with open_in_storage(path, r) as source:\n        source.read()\n",
+            "at module level": "with open_in_storage(p, r) as source:\n    data = source.read()\n",
+            "as an attribute": "def a(path):\n    with bridge.open_in_storage(path, r) as source:\n        source.read()\n",
+            "by its name": "def a(path):\n    with globals()['open_in_storage'](path, r) as source:\n        source.read()\n",
+            "imported under another name": "from bridge import open_in_storage as o\n",
         }
         for what, text in cases.items():
             self.assertTrue(self.problems(text), what)

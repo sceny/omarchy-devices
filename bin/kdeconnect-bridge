@@ -1505,23 +1505,24 @@ def save_target(folder, name, size):
 SAVE_MAX = 4 << 30
 
 
-def save_copy(path, folder, root, limit=SAVE_MAX, progress=None):
+def save_copy(path, folder, root, limit=SAVE_MAX, progress=None, part=None):
     """Copies the device's file into `folder` (save_target names it), with its
     own date: the copy's path, or None when the same file is already there.
     The device decides what is on its storage link, so the source is opened
     as `local_copy` opens it: never through a link, never outside the mount
     (`root`), and written only through `copy_bounded`. Runs in the storage
-    child (`storage_child`); `progress` hears each chunk."""
+    child (`storage_child`); `progress` hears each chunk, `part` the
+    temporary file's path."""
     with open_in_storage(path, root) as source:
         info = os.fstat(source.fileno())
         target = save_target(folder, os.path.basename(path), info.st_size)
         if target is None:
             return None
         return copy_bounded(source, target, limit, times=(info.st_atime_ns, info.st_mtime_ns),
-                            replace=False, progress=progress)
+                            replace=False, progress=progress, part=part)
 
 
-def copy_bounded(source, target, limit, times=None, replace=True, progress=None):
+def copy_bounded(source, target, limit, times=None, replace=True, progress=None, part=None):
     """The one writer of what is read from the device's storage: `source`
     (an open file from `open_in_storage`) copied to `target` through a
     temporary file in the same folder, read up to `limit` bytes and refused
@@ -1529,12 +1530,16 @@ def copy_bounded(source, target, limit, times=None, replace=True, progress=None)
     temporary file removed on any failure, and given the final name only
     when complete: linked, never over another file, or with `replace`
     renamed over the copy it supersedes. `times` (atime_ns, mtime_ns) dates
-    the copy. Returns `target`."""
+    the copy. `part` hears the temporary file's path before the first byte
+    is read, so the parent removes it when it kills a copy that stalled (a
+    kill runs no cleanup here). Returns `target`."""
     if os.fstat(source.fileno()).st_size > limit:
         raise OSError(errno.EFBIG, "It is larger than the copies kept here")
     folder, name = os.path.split(target)
     fd, tmp = tempfile.mkstemp(dir=folder, prefix="." + name[:64] + ".", suffix=".part")
     try:
+        if part:
+            part(tmp)
         copied = 0
         with os.fdopen(fd, "wb") as out:
             while True:
@@ -1621,7 +1626,10 @@ def device_storage_root(device_id, conn=None, run=None):
     every read of the device's storage comes from the device, never from
     the path being read: a path on no device mount would otherwise make `/`
     its root, and every file this computer can read would pass. OSError when
-    there is no device or no active mount."""
+    there is no device or no active mount. Nothing here touches the mount in
+    this process (a dead one hangs its caller where no timeout reaches): the
+    point is checked as text, then asked about in children with a limit
+    (`mount_up`); the storage child resolves it (`open_in_storage`)."""
     if not device_id:
         raise OSError(errno.ENODEV, "No device's storage is mounted")
     conn = conn or bus()
@@ -1629,7 +1637,7 @@ def device_storage_root(device_id, conn=None, run=None):
         point = str(call(conn, device_path(device_id) + "/sftp", IFACE + ".device.sftp", "mountPoint")[0] or "")
     except GLib.Error:
         point = ""
-    if not point.startswith("/") or os.path.realpath(point) == "/" or not mount_up(point, run):
+    if not point.startswith("/") or os.path.normpath(point) in ("/", "//") or not mount_up(point, run):
         raise OSError(errno.ENODEV, "The device's storage is not mounted")
     return point
 
@@ -1668,7 +1676,7 @@ def open_in_storage(path, root):
     return os.fdopen(fd, "rb")
 
 
-def local_copy(path, root, cache=None, limit=OPEN_CACHE_MAX, progress=None):
+def local_copy(path, root, cache=None, limit=OPEN_CACHE_MAX, progress=None, part=None):
     """A copy of the device's file in the cache, under its own name (apps
     show it): the one already there while the file is unchanged. The device
     decides what is on its storage link, so the source is never a link to a
@@ -1678,7 +1686,8 @@ def local_copy(path, root, cache=None, limit=OPEN_CACHE_MAX, progress=None):
     and the open file itself must after it (a folder swapped for a link in
     between is refused), and the copy is read from that open file through
     `copy_bounded`, up to `limit` bytes. Runs in the storage child
-    (`storage_child`); `progress` hears each chunk."""
+    (`storage_child`); `progress` hears each chunk, `part` the temporary
+    file's path."""
     with open_in_storage(path, root) as source:
         cache = cache or open_cache()
         st = os.fstat(source.fileno())
@@ -1694,7 +1703,7 @@ def local_copy(path, root, cache=None, limit=OPEN_CACHE_MAX, progress=None):
         except OSError:
             pass
         os.makedirs(folder, exist_ok=True)
-        copy_bounded(source, target, limit, times=(st.st_atime_ns, st.st_mtime_ns), progress=progress)
+        copy_bounded(source, target, limit, times=(st.st_atime_ns, st.st_mtime_ns), progress=progress, part=part)
     os.utime(folder)
     trim_cache(cache, limit, keep=folder)
     return target
@@ -1712,8 +1721,11 @@ def storage_child(args, stall=STORAGE_STALL_S, cmd=None):
     reads it, in the kernel, where no timeout reaches: the child does every
     read of the mount (the lookup of its root, the open, the copy), reports
     each chunk it copies, and is killed, never waited on, once it reports
-    nothing for `stall` seconds. Raises OSError as the copy does; ETIMEDOUT
-    when the storage stopped answering. `cmd` replaces the child in tests."""
+    nothing for `stall` seconds. A kill runs no cleanup in the child, so the
+    temporary file it named (`part`) is removed here, when it is one of the
+    writer's in the copy's own folder (`storage_part`). Raises OSError as
+    the copy does; ETIMEDOUT when the storage stopped answering. `cmd`
+    replaces the child in tests."""
     cmd = cmd or [sys.executable, os.path.realpath(__file__), "storage-copy"] + list(args)
     child = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                              stderr=subprocess.DEVNULL, start_new_session=True)
@@ -1732,6 +1744,7 @@ def storage_child(args, stall=STORAGE_STALL_S, cmd=None):
         child.wait(timeout=stall)
     except (OSError, subprocess.TimeoutExpired) as error:
         child.kill()
+        remove_part(out, args)
         if isinstance(error, OSError) and error.errno == errno.ETIMEDOUT:
             raise
         raise OSError(errno.ETIMEDOUT, "The device's storage does not answer") from error
@@ -1741,31 +1754,67 @@ def storage_child(args, stall=STORAGE_STALL_S, cmd=None):
     try:
         result = json.loads(lines[-1])
     except (IndexError, ValueError):
+        remove_part(out, args)
         raise OSError(errno.EIO, "The copy from the device stopped") from None
     if not result.get("ok"):
         raise OSError(result.get("errno") or errno.EIO, result.get("error") or "The copy from the device failed")
     return result.get("path")
 
 
-def storage_run(args, progress=None):
+def storage_part(args):
+    """The folder the copy `args` writes in (its temporary file's too):
+    `save`'s folder, else the copy's own folder in the open cache."""
+    if len(args) == 4 and args[0] == "save":
+        return args[3]
+    if len(args) == 3 and args[0] == "open":
+        return os.path.join(open_cache(), hashlib.sha1(args[2].encode()).hexdigest()[:16])
+    return None
+
+
+def remove_part(out, args):
+    """Removes the temporary file a killed storage child named (a `part`
+    line of its output), only a writer's hidden `.part` file directly in the
+    copy's folder: the line is the child's, but nothing else is removed."""
+    folder = storage_part(args)
+    for line in out.decode(errors="replace").splitlines():
+        if not line.startswith("part "):
+            continue
+        try:
+            tmp = json.loads(line[5:])
+        except ValueError:
+            continue
+        name = os.path.basename(tmp) if isinstance(tmp, str) else ""
+        if folder and os.path.dirname(tmp) == folder and name.startswith(".") and name.endswith(".part"):
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+
+
+def storage_run(args, progress=None, part=None):
     """What the storage child does (`storage_child`): the copy's path, or
     None (saved already). `root` is the device's mount, which the parent
     found (`device_storage_root`)."""
     if len(args) == 3 and args[0] == "open":
-        return local_copy(args[2], args[1], progress=progress)
+        return local_copy(args[2], args[1], progress=progress, part=part)
     if len(args) == 4 and args[0] == "save":
-        return save_copy(args[2], args[3], args[1], progress=progress)
+        return save_copy(args[2], args[3], args[1], progress=progress, part=part)
     raise OSError(errno.EINVAL, "storage-copy needs open <root> <path> or save <root> <path> <folder>")
 
 
 def storage_copy(args):
-    """The storage child's side (`storage_child`): one line per chunk copied,
-    then the result as JSON."""
+    """The storage child's side (`storage_child`): its temporary file's path
+    (`part <JSON>`, a device's file name may hold a line break), one line
+    per chunk copied, then the result as JSON."""
     def tick():
         sys.stdout.write("+\n")
         sys.stdout.flush()
+
+    def named(tmp):
+        sys.stdout.write("part %s\n" % json.dumps(tmp))
+        sys.stdout.flush()
     try:
-        result = {"ok": True, "path": storage_run(args, progress=tick)}
+        result = {"ok": True, "path": storage_run(args, progress=tick, part=named)}
     except OSError as error:
         result = {"ok": False, "errno": error.errno, "error": error.strerror or str(error)}
     print(json.dumps(result))
