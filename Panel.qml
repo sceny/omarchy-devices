@@ -405,28 +405,22 @@ Panel {
   // from one to the other moves the pages and leaves the card where it is.
   readonly property real pageCardWidth: screenOpeningRect ? screenOpeningRect.w
     : panel.fittedContentWidth((showMessages || showContacts ? Style.space(880) : showAppsPage ? Style.space(640) : Style.space(400)) + 2 * pageGutter)
-  // The Keys overlay widens the card to Omarchy's sheets' width, at most 60%
-  // of the screen, never narrower than the page; the page keeps its own
-  // width under it (pageCardWidth).
-  readonly property real targetCardWidth: keysOpen && !screenOpeningRect
-    ? Math.max(pageCardWidth, panel.fittedContentWidth(keysSheet.sheetWidth + panel.padding * 2, panel.screenW * 0.6))
-    : pageCardWidth
+  readonly property real targetCardWidth: pageCardWidth
   // The margin every page keeps on both sides, wide enough for the scroll
   // bar (about 7 px, drawn at the right edge) and a gap: when the bar shows,
   // nothing is under it, and nothing shifts when it comes or goes.
   readonly property real pageGutter: Style.space(12)
   // No cap of our own: KeyboardPanel already clamps to what fits on screen.
   readonly property real targetCardHeight: screenOpeningRect ? screenOpeningRect.h
-    : keysOpen ? panel.fittedContentHeight(keysSheet.implicitHeight, panel.screenH * 0.85)
     : panel.fittedContentHeight(column.implicitHeight)
   property real cardWidth: targetCardWidth
   property real cardHeight: targetCardHeight
   Behavior on cardWidth {
-    enabled: pageSwap.running || deviceSwap.running || previewSwap.running || keysResize.running || root.cardMorphing
+    enabled: pageSwap.running || deviceSwap.running || previewSwap.running || root.cardMorphing
     NumberAnimation { duration: Model.MOTION.inMs * root.motion; easing.type: Easing.OutCubic }
   }
   Behavior on cardHeight {
-    enabled: pageSwap.running || deviceSwap.running || previewSwap.running || keysResize.running || root.cardMorphing
+    enabled: pageSwap.running || deviceSwap.running || previewSwap.running || root.cardMorphing
     NumberAnimation { duration: Model.MOTION.inMs * root.motion; easing.type: Easing.OutCubic }
   }
 
@@ -1355,10 +1349,10 @@ Panel {
   // Settings. It lists only the groups that page uses (Model.KEYS_PAGES) and
   // opens on the one for where the user is, open, the others folded to their
   // name; Shift+J / Shift+K or a click on a name open another and fold the one
-  // before, and it follows the user to another page. The page keeps its keys
-  // and fades out under it, so nothing of it mixes with the keys; the card
-  // widens and fits it at Model.MOTION. It is not a page on the stack. ? and
-  // Esc close it.
+  // before, and it follows the user to another page. It is a card floating
+  // over the page, inside the panel, which keeps its size: the page stays
+  // where it is, dimmed under the scrim, and keeps its keys. It is not a page
+  // on the stack. ? and Esc close it, and so does a click beside it.
   property bool keysOpen: false
   property int keysCursor: 0
   readonly property var keysCtx: ({
@@ -1372,12 +1366,10 @@ Panel {
   function openKeys() {
     if (keysOpen) return
     keysCursor = keysPlaceIndex
-    keysResize.restart()
     keysOpen = true
   }
   function closeKeys() {
     if (!keysOpen) return
-    keysResize.restart()
     keysOpen = false
   }
   function toggleKeys() { if (keysOpen) closeKeys(); else openKeys() }
@@ -1386,10 +1378,11 @@ Panel {
   function keysInfo() {
     return JSON.stringify({ open: keysOpen, page: keysPage, groups: keysGroups.map(function(g) { return g.group }),
                             cursor: keysCursor, here: keysPlaceIndex, group: keysGroups[keysCursor] ? keysGroups[keysCursor].group : "",
-                            card: { width: Math.round(cardWidth), height: Math.round(cardHeight) } })
+                            card: { width: Math.round(cardWidth), height: Math.round(cardHeight) },
+                            sheet: { x: Math.round(keysSheet.x), y: Math.round(keysSheet.y),
+                                     width: Math.round(keysSheet.width), height: Math.round(keysSheet.height) },
+                            pageOpacity: Math.round(panelFlick.opacity * 100) / 100 })
   }
-  // The card growing to the overlay or back: its size animates for as long.
-  PauseAnimation { id: keysResize; duration: Model.MOTION.inMs * root.motion }
   // A pairing on Add a device that completes: its card says so in place
   // (✓ Paired with …) for a moment, then the panel goes to the device's
   // page. No toast: the card and the page say it. Adding another is the
@@ -4084,13 +4077,24 @@ Panel {
         }
       }
 
-      // ---- Keys (#352, #761): the page's keys, in the card over the page,
-      //      which fades out under it (panelFlick). The page keeps the
-      //      keyboard, so a key can be tried while the list stays in reach ----
+      // ---- Keys (#352, #761): the page's keys, a card floating over the
+      //      page, inset from the panel's edges, as Omarchy's sheet over its
+      //      app. The page stays, dimmed under the scrim below, and keeps the
+      //      keyboard, so a key can be tried while the list stays in reach.
+      //      The backing is opaque: the theme's transparency shows on the
+      //      panel, never the page through the keys ----
       KeysOverlay {
         id: keysSheet
-        anchors.fill: parent
-        z: 10
+        // Its margin is from the panel's edges, so it reaches into the
+        // card's padding: the panel is narrow, and the keys need the room.
+        readonly property real margin: Style.space(12)
+        z: 12
+        anchors.centerIn: parent
+        width: Math.min(parent.width + 2 * (panel.padding - margin), sheetWidth)
+        height: Math.min(parent.height + 2 * (panel.padding - margin), implicitHeight)
+        radius: Style.cornerRadius
+        color: Qt.tint(Qt.alpha(root.bar ? root.bar.background : Color.background, 1), Qt.alpha(root.foreground, 0.06))
+        borderSpec: Border.controlSpec("focus", root.foreground, Color.accent)
         groups: root.keysGroups
         shown: root.keysOpen
         cursor: root.keysCursor
@@ -4101,14 +4105,16 @@ Panel {
         onGroupClicked: function(i) { root.keysClicked(i) }
       }
 
-      // While it shows, the rest of the panel takes no click (another fix
-      // started meanwhile would ask over it).
+      // While a card shows, the rest of the panel is dimmed under it and
+      // takes no click (another fix started meanwhile would ask over it).
       Rectangle {
+        // The whole card inside its border, its padding too.
         anchors.fill: parent
+        anchors.margins: Border.top(panel.borderSpec) - panel.padding
         z: 11
-        visible: rootCard.visible || soundBox.visible || askBox.visible
+        visible: rootCard.visible || soundBox.visible || askBox.visible || keysSheet.visible
         radius: Style.cornerRadius
-        color: Qt.alpha(root.bar ? root.bar.background : Color.background, 0.6 * Math.max(rootCard.opacity, soundBox.opacity, askBox.opacity))
+        color: Qt.alpha(root.bar ? root.bar.background : Color.background, 0.6 * Math.max(rootCard.opacity, soundBox.opacity, askBox.opacity, keysSheet.opacity))
         MouseArea {
           anchors.fill: parent
           hoverEnabled: true
@@ -4119,6 +4125,7 @@ Panel {
             if (root.phone && root.phone.rootAsk) return
             if (root.soundTarget) root.closeSoundCard()
             else if (root.fixAsk) root.closeFixAsk()
+            else if (root.keysOpen) root.closeKeys()
           }
         }
       }
@@ -4535,12 +4542,10 @@ Panel {
         id: panelFlick
         WheelGlide { flickable: panelFlick; motion: root.motion }
         anchors.fill: parent
-        // The screen opening: the page gives way to the waiting window. The
-        // Keys overlay: the page fades out under it, still laid out (a hidden
-        // page measures nothing), so it comes back as it was.
-        readonly property bool givesWay: root.screenOpening || root.keysOpen
+        // The screen opening: the page gives way to the waiting window.
+        readonly property bool givesWay: root.screenOpening
         opacity: givesWay ? 0 : 1
-        visible: opacity > 0 || root.keysOpen
+        visible: opacity > 0
         Behavior on opacity { NumberAnimation { duration: (panelFlick.givesWay ? Model.MOTION.outMs : Model.MOTION.inMs) * root.motion; easing.type: Easing.OutCubic } }
         contentWidth: width
         contentHeight: column.implicitHeight

@@ -13,13 +13,14 @@ import "Model.js" as Model
 // is open (FoldBody); the others are their name alone, and a click on one
 // opens it. The title stays put while the groups scroll under it.
 //
-// It fills the panel's card, which is its surface: the card's own background
-// follows the theme's transparency, and the page under it fades out while it
-// shows (Panel.qml), so nothing of the page mixes with the keys.
+// It is a card of its own floating over the page, as Omarchy's sheet floats
+// over its app: the page stays where it is, dimmed under the panel's scrim
+// (Panel.qml), and the card's backing is opaque, so nothing of the page mixes
+// with the keys whatever the theme's transparency.
 // Presentation only: Panel.qml owns what is shown, which group the keys are
-// on, the card's size (this item's implicitHeight) and the keys (Shift+J /
-// Shift+K, ? and Esc).
-Item {
+// on, where the card sits and how big (at most sheetWidth wide and this
+// item's implicitHeight tall) and the keys (Shift+J / Shift+K, ? and Esc).
+BorderSurface {
   id: overlay
 
   property var groups: []
@@ -61,11 +62,11 @@ Item {
   // The card fits this: as tall as the list with its longest group open, so
   // it holds still while one group folds and the next opens.
   implicitHeight: Math.round(inset * 2 + header.height + headGap + steadyHeight)
-  // As wide as Omarchy's sheets read at the body size.
+  // As wide as Omarchy's sheets read at the body size, when the panel has it.
   readonly property real sheetWidth: Math.round(bodySize * 52)
 
-  // A click, a hover or the wheel on the overlay is the overlay's: the page
-  // under it takes none.
+  // A click, a hover or the wheel on the card is the card's: the page under
+  // it takes none.
   MouseArea {
     anchors.fill: parent
     hoverEnabled: true
