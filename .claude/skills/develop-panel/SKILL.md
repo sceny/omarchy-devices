@@ -178,6 +178,32 @@ so it can go in a pull request or on the task; never one of a real device.
 The owner looks at a finished result in those files: an agent never puts a rig
 on the owner's screen.
 
+**A change that depends on the theme** (transparency, a theme colour, a
+surface such as `Color.popups`) is shot through a see-through theme too: the
+rig's default theme is opaque, and an opaque shot hides what shows through.
+
+```bash
+dev/sandbox dev rig theme see-through; "${IPC[@]}" open; sleep 1.2; dev/sandbox dev shot panel-see-through
+dev/sandbox dev rig theme opaque                 # back to the default
+```
+
+**An owner-requested visual change closes with its picture and where to find
+it.** The owner reads the close, not the code, and a change they cannot find
+reads as a change that never landed. On an owner-requested task that
+changes what the panel or the bar shows, the hand-off to Panel QA and the
+close comment on the owner's task each hold:
+
+1. the demo screenshot (or recording, for motion) of the head that merges,
+   attached to the task, never a real device's;
+2. one line on how to reach it in the panel: the key or the click from the
+   bar, as the owner would do it (*click the phone in the bar, then press
+   `?`*);
+3. for a change that depends on the theme, the see-through shot beside the
+   opaque one, or `Not verified: see-through theme, <why>` when it could not
+   be shot.
+
+A close that has none of these goes back to its author.
+
 ## 6. Ship
 
 Branch from `develop`, `gh pr create --base develop`, CI green, the change

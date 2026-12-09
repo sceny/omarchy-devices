@@ -25,6 +25,7 @@
 #   dev/rig adopt [--owner PID|none] [--ttl SECONDS]
 #                                        give a running rig a new owner and a fresh TTL
 #   dev/rig logs [shell|compositor|emulator|kdeconnectd|bus|adb|keeper|stubs]
+#   dev/rig theme see-through|opaque     the shell's surfaces see-through, or the opaque default
 #   dev/rig exec -- <command...>         run a command inside the rig (sandbox, bus, namespace)
 #   dev/rig verify-clean                 prove no rig has left anything behind
 #   dev/rig probe -- <command...>        one-off probe in a private runtime dir, cores off
@@ -729,6 +730,45 @@ cmd_logs() {
   esac
 }
 
+# ------------------------------------------------------------------- theme ----
+
+# The shell reads the machine's ~/.config/omarchy/shell.toml over the theme's
+# own and watches it, so a change shows at once. The rig's default theme is
+# opaque, and a theme with see-through surfaces shows what lies behind them: a
+# change that depends on the surfaces' transparency is looked at through one.
+cmd_theme() {
+  rig_select || rig_die "no rig for this owner"
+  local file="$RIG_HOME/.config/omarchy/shell.toml"
+  case ${1:-} in
+  see-through)
+    mkdir -p "${file%/*}" || rig_die "theme: cannot make ${file%/*}"
+    cat >"$file" <<'TOML' || rig_die "theme: cannot write $file"
+[bar]
+background-alpha = 0.6
+
+[popups]
+background-alpha = 0.6
+
+[menu]
+background-alpha = 0.6
+scrim-alpha = 0.3
+
+[tooltip]
+background-alpha = 0.6
+
+[notifications]
+background-alpha = 0.6
+TOML
+    rig_ok "theme: see-through surfaces (alpha 0.6)"
+    ;;
+  opaque)
+    rm -f "$file"
+    rig_ok "theme: the rig's opaque default"
+    ;;
+  *) rig_die "theme: see-through | opaque" ;;
+  esac
+}
+
 # -------------------------------------------------------------------- exec ----
 
 cmd_exec() {
@@ -780,6 +820,7 @@ ps) cmd_ps "$@" ;;
 reap) cmd_reap "$@" ;;
 adopt) cmd_adopt "$@" ;;
 logs) cmd_logs "$@" ;;
+theme) cmd_theme "$@" ;;
 exec) cmd_exec "$@" ;;
 probe) cmd_probe "$@" ;;
 verify-clean) cmd_verify_clean "$@" ;;
