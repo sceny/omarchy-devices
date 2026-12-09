@@ -2027,6 +2027,7 @@ Item {
     deviceId: root.smsDeviceId
     // Keeps running in demo (the view shows made-up threads and ignores it).
     reachable: root.reachable
+    demoContactsAllowed: Model.demoFeatures(root.demoFeature).permissions.contacts
     // Once started (start() on first use) it stays started.
     wanted: root.barCountsMessages
   }
