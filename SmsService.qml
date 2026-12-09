@@ -28,8 +28,11 @@ Item {
   property int contactCount: 0
   property var contacts: []          // [{name, number}] from the phone's synced vCards
   // Who the "To" field finds by name: in demo mode the made-up people of
-  // the demo's Contacts page, never the phone's real ones.
-  readonly property var demoPeople: Model.contactNumbers(Model.demoContacts())
+  // the demo's Contacts page, never the phone's real ones; none while the
+  // demo's contacts are not allowed (`demoFeature` "ask", "broke"), so New
+  // message asks for them as a device without the permission does.
+  property bool demoContactsAllowed: true
+  readonly property var demoPeople: demoContactsAllowed ? Model.contactNumbers(Model.demoContacts()) : []
   readonly property var people: demo ? demoPeople : contacts
   readonly property int peopleCount: demo ? demoPeople.length : contactCount
   property string lastError: ""
@@ -182,13 +185,21 @@ Item {
     demoThreadsTimer.restart()
   }
 
+  function showDemoThreads() {
+    var threads = Model.demoThreads(undefined, demoKind)
+    if (!demoContactsAllowed) threads = Model.threadsWithoutNames(threads)
+    setThreads(threads.map(threadRow))
+  }
+  // The demo's contacts allowed or taken back: its conversations are named
+  // again, or show their numbers, as a device's would.
+  onDemoContactsAllowedChanged: if (demo && ready) { showDemoThreads(); modelRevision++ }
+
   Timer {
     id: demoThreadsTimer
     interval: sms.demoDelay
     onTriggered: {
       if (!sms.demo) return
-      var threads = Model.demoThreads(undefined, sms.demoKind)
-      setThreads(threads.map(threadRow))
+      sms.showDemoThreads()
       sms.ready = true
       sms.modelRevision++
     }
