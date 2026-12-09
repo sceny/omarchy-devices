@@ -1342,83 +1342,29 @@ Panel {
     if (!settingsOpen) openSettings()
     openScope("addDevice")
   }
-  // Every key the panel answers to (#194, #352): an overlay on the page the
-  // user is on, from ? , the page menu or its row in Settings. The page under
-  // it keeps its keys, so they can be tried; the overlay is not a page on the
-  // stack. It opens on the group for where the user is, unfolded, and follows
-  // them while they move. Shift+J / Shift+K go through the groups, Shift+O (or
-  // a group's Open) goes to its place, ? and Esc close it.
+  // Every key the panel answers to (#194, #352, #761): a sheet over the
+  // page the user is on, from ? , the page menu or its row in Settings. The
+  // page under it keeps its keys, so they can be tried; the sheet is not a
+  // page on the stack. Every group shows; it opens scrolled to the group for
+  // where the user is and follows them while they move. Shift+J / Shift+K go
+  // to the next or previous group, ? and Esc close it.
   property bool keysOpen: false
   property int keysCursor: 0
-  property int keysUnfolded: 0
   readonly property var keysGroups: Model.keysRows()
   readonly property int keysPlaceIndex: Model.keysGroupIndex({
     page: settingsOpen ? "settings" : messagesOpen ? "messages" : contactsOpen ? "contacts" : appsOpen ? "apps" : "main",
     editing: editing, section: mainView && cursorActive ? focusSection : "" })
-  onKeysPlaceIndexChanged: if (keysOpen) keysShowGroup(keysPlaceIndex)
-  function keysShowGroup(i) { keysCursor = i; keysUnfolded = i }
+  onKeysPlaceIndexChanged: if (keysOpen) keysCursor = keysPlaceIndex
   function openKeys() {
     if (keysOpen) return
-    keysShowGroup(keysPlaceIndex)
+    keysCursor = keysPlaceIndex
     keysOpen = true
   }
   function closeKeys() { keysOpen = false }
   function toggleKeys() { if (keysOpen) closeKeys(); else openKeys() }
-  function keysMove(step) { keysShowGroup(Math.max(0, Math.min(keysGroups.length - 1, keysCursor + step))) }
-  // A click on a header folds its group, or unfolds it and takes the cursor.
-  function keysClicked(i) {
-    keysCursor = i
-    keysUnfolded = keysUnfolded === i ? -1 : i
-  }
-  // A group's Open: the overlay closes and the place shows, marked.
-  function keysOpenGroup(i) {
-    var g = keysGroups[i]
-    if (!g || !g.place) return
-    closeKeys()
-    goToPlace(g.place)
-  }
-  function goToPlace(place) {
-    var page = place.page
-    if ((page === "messages" || page === "contacts") && !navKeyValid(page)) {
-      if (phone) phone.report("Not available on this device", false)
-      return
-    }
-    var there = page === "main" ? mainView : page === "messages" ? messagesOpen : page === "contacts" ? contactsOpen : settingsOpen
-    if (!there) {
-      if (page === "messages") openMessagesView(-1)
-      else if (page === "contacts") openContactsView()
-      else if (page === "settings") openSettings()
-      else { editing = false; settingsOpen = false; messagesOpen = false; contactsOpen = false; appsOpen = false }
-    }
-    markPlace(place)
-  }
-  // The place Open landed on is marked once it shows: after the page change
-  // has settled, a section brought into view first.
-  property var pendingMark: null
-  property string markedSection: ""
-  function markPlace(place) {
-    pendingMark = place
-    if (targetPage === shownPage && !pageSwap.running && !navPending) fireMark()
-  }
-  onSettledChanged: if (settled && pendingMark) fireMark()
-  function fireMark() {
-    var place = pendingMark
-    pendingMark = null
-    var section = place.page === "main" && place.section !== "" && drawnSections.indexOf(place.section) >= 0 ? place.section : ""
-    markedSection = section
-    if (section !== "" && panelFlick && sectionsBox) {
-      var y = sectionsBox.mapToItem(panelFlick.contentItem, 0, sectionsBox.topOf(section)).y
-      var h = sectionsBox.items[section].height
-      var margin = Style.space(12)
-      if (y < panelFlick.contentY || y + h > panelFlick.contentY + panelFlick.height)
-        glidePage(Math.max(0, Math.min(Math.max(0, panelFlick.contentHeight - panelFlick.height), y - margin)))
-    }
-    var mark = section !== "" ? sectionMark : pageMark
-    mark.pulse()
-  }
+  function keysMove(step) { keysCursor = Math.max(0, Math.min(keysGroups.length - 1, keysCursor + step)) }
   function keysInfo() {
-    return JSON.stringify({ open: keysOpen, cursor: keysCursor, unfolded: keysUnfolded, here: keysPlaceIndex, group: keysGroups[keysCursor].group,
-                            opens: keysGroups[keysCursor].place || null, marked: markedSection })
+    return JSON.stringify({ open: keysOpen, cursor: keysCursor, here: keysPlaceIndex, group: keysGroups[keysCursor].group })
   }
   // A pairing on Add a device that completes: its card says so in place
   // (✓ Paired with …) for a moment, then the panel goes to the device's
@@ -3156,13 +3102,11 @@ Panel {
     function navInfo(): string { return root.navInfo() }
     function goHome(): string { root.goHome(); return root.navInfo() }
     function goBack(): string { root.backOrClose(); return root.navInfo() }
-    // The Keys overlay, for checks: toggle it, move through its groups, fold
-    // one as a click would, or press a group's Open. Each answers keysInfo.
+    // The Keys overlay, for checks: toggle it, or move through its groups as
+    // Shift+J / Shift+K do. Each answers keysInfo.
     function keys(): string { root.toggleKeys(); return root.keysInfo() }
     function keysInfo(): string { return root.keysInfo() }
     function keysMove(step: int): string { root.keysMove(step); return root.keysInfo() }
-    function keysClick(i: int): string { root.keysClicked(i); return root.keysInfo() }
-    function keysOpenGroup(i: int): string { root.keysOpenGroup(i); return root.keysInfo() }
     // For checking the transitions: open a page as a click would (a push).
     function page(name: string): string {
       if (name === "settings") root.openSettings()
@@ -3952,9 +3896,8 @@ Panel {
         // Home: the start, from two pages deep. Esc never means Home.
         if (t === Model.HOME_KEY) { root.goHome(); return }
         if (t === "?") { root.toggleKeys(); return }
-        // While Keys shows: Shift+J / Shift+K go through its groups, Shift+O opens one.
+        // While Keys shows: Shift+J / Shift+K go to its next or previous group.
         if (root.keysOpen && (t === "J" || t === "K")) { root.keysMove(t === "J" ? 1 : -1); return }
-        if (root.keysOpen && t === "O") { root.keysOpenGroup(root.keysCursor); return }
         if (root.contactsOpen) {
           if (!contactsView) return
           if (t === "/") contactsView.focusSearch()
@@ -4109,38 +4052,28 @@ Panel {
         }
       }
 
-      // ---- Keys (#352): every key, over the page the user is on. The page
-      //      under it keeps the keyboard, so a key can be tried while the list
-      //      stays in reach ----
-      // Under it, the page dims as Omarchy's own overlays dim what they
-      // cover (the theme's scrim); its keys and clicks still reach the page.
-      Rectangle {
-        anchors.fill: parent
-        z: 9
-        visible: keysCard.visible
-        radius: Style.cornerRadius
-        color: Color.menu.scrim
-        opacity: keysCard.opacity
-      }
+      // ---- Keys (#352, #761): every key, as a sheet centred on the monitor
+      //      over the panel. It lives on the panel's full-screen layer
+      //      surface, outside the card; the page under it keeps the keyboard,
+      //      so a key can be tried while the list stays in reach ----
       KeysOverlay {
-        id: keysCard
-        z: 10
-        anchors.horizontalCenter: parent.horizontalCenter
-        anchors.bottom: parent.bottom
-        anchors.bottomMargin: Style.space(8)
-        width: parent.width - Style.space(16)
+        id: keysSheet
+        // The window's own root item: the whole monitor, above the card.
+        Component.onCompleted: { var p = keyCatcher; while (p.parent) p = p.parent; parent = p }
+        anchors.fill: parent
+        z: 100
         groups: root.keysGroups
         shown: root.keysOpen
         cursor: root.keysCursor
-        unfolded: root.keysUnfolded
         motion: root.motion
         animate: root.keysOpen && opacity > 0.99
         foreground: root.foreground
-        // Omarchy's popups surface: its colour and transparency follow the theme.
-        panelBackground: Color.popups.background
+        // Omarchy's popups surface and scrim: they follow the theme's transparency.
+        surface: Color.popups.background
+        scrim: Color.menu.scrim
         fontFamily: root.fontFamily
-        onGroupClicked: function(i) { root.keysClicked(i) }
-        onOpenRequested: function(i) { root.keysOpenGroup(i) }
+        minWidth: root.cardWidth
+        onCloseRequested: root.closeKeys()
       }
 
       // While it shows, the rest of the panel takes no click (another fix
@@ -5350,14 +5283,6 @@ Panel {
               foreground: root.foreground
               Component.onCompleted: root.cursorGlide = this
             }
-            // Where a group's Open landed, when it is a page: the whole page.
-            PlaceFlash {
-              id: pageMark
-              anchors.fill: parent
-              z: 40
-              motion: root.motion
-              accent: Color.accent
-            }
             readonly property real dpr: QW.Screen.devicePixelRatio > 0 ? QW.Screen.devicePixelRatio : 1
             width: parent.width
             height: pageColumn.implicitHeight
@@ -5600,19 +5525,6 @@ Panel {
                 }
                 visible: root.showMain && root.drawnSections.length > 0
                 width: parent.width
-
-                // Where a group's Open landed, marked for a moment.
-                PlaceFlash {
-                  id: sectionMark
-                  z: 40
-                  motion: root.motion
-                  accent: Color.accent
-                  readonly property var item: root.markedSection !== "" ? sectionsBox.items[root.markedSection] : null
-                  x: -Style.space(6)
-                  width: parent.width + Style.space(12)
-                  y: (root.markedSection !== "" ? sectionsBox.topOf(root.markedSection) : 0) - Style.space(4)
-                  height: (item ? item.height : 0) + Style.space(8)
-                }
 
                 // Editing: the sections' order, moved by their grips (Reorder).
                 Reorder {

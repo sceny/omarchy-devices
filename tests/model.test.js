@@ -614,15 +614,8 @@ test("keys page: one row per group, its keys as key caps, named in Back to", () 
   assert.ok(rows.some(r => r.items.some(i => i.keys === "?")), "the page names its own key")
 })
 
-test("keys overlay: each group names the place it opens, and the overlay opens where the user is", () => {
+test("keys overlay: it opens on the group for where the user is", () => {
   const rows = M.keysRows()
-  const sections = ["notifications", "media", "apps"]
-  for (const r of rows) {
-    if (r.place === null) { assert.ok(["Everywhere", "Keys"].includes(r.group), `${r.group} names no place`); continue }
-    assert.ok(["main", "messages", "contacts", "settings"].includes(r.place.page), `${r.group}: a known page`)
-    assert.ok(r.place.section === undefined || r.place.section === "" || (r.place.page === "main" && sections.includes(r.place.section)), `${r.group}: a section of the main page`)
-    assert.equal(M.keysOpenLabel(r.group), "Open " + r.group)
-  }
   const at = ctx => rows[M.keysGroupIndex(ctx)].group
   assert.equal(at({ page: "main", editing: false, section: "" }), "Main page")
   assert.equal(at({ page: "main", editing: false, section: "notifications" }), "Notifications")
