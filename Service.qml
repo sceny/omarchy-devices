@@ -1176,7 +1176,8 @@ Item {
   // `then(ok)`: called when it is done, ok when every step ran (Fix all
   // chains its devices so).
   // A step marked `fallback` runs only when the one before it failed.
-  // `quiet`: a run the plugin made by itself says nothing when it works.
+  // `quiet`: a run the plugin made by itself says nothing, worked or not; a
+  // failure shows as its problem's card once the device is read again (#731).
   function runSteps(id, steps, key, left, then, quiet) {
     if (!id || !steps || steps.length === 0 || isBusy(key)) { if (then) then(); return }
     // A demo device is made up: nothing reaches the system or a device.
@@ -1227,7 +1228,7 @@ Item {
       var s = q.step
       var cmd = s.fix.verb === "device" ? [bridge, "device-fix", s.fix.what, String(id)].concat(s.fix.arg ? [s.fix.arg] : [])
                                         : [bridge, "fix", s.fix.what]
-      var proc = actionComponent.createObject(root, { key: key + ":" + i, command: cmd, quietSuccess: quiet === true || i < queue.length - 1 })
+      var proc = actionComponent.createObject(root, { key: key + ":" + i, command: cmd, silent: quiet === true, quietSuccess: i < queue.length - 1 })
       proc.exited.connect(function(code) {
         var after = i + 1
         // Failed with a fallback after it: that one next. Done: past them.
@@ -2283,6 +2284,9 @@ Item {
       // Its success says nothing worth a toast (the screen's window opening
       // is the answer itself); a failure is still said.
       property bool quietSuccess: false
+      // Says nothing at all: a fix the plugin ran by itself, whose failure
+      // is its problem's card once the device is read again.
+      property bool silent: false
       // Text a person wrote, written to stdin once started and then closed.
       property bool hasInput: false
       property string input: ""
@@ -2312,6 +2316,7 @@ Item {
           proc.destroy()
           return
         }
+        if (proc.silent) { proc.destroy(); return }
         if (proc.exitCode === 0) { if (!proc.quietSuccess) root.report(out, false, o.osd) }
         else if (proc.exitCode === 1) root.report(err || out || "Cancelled", false, err ? e.osd : out ? o.osd : "Cancelled")
         else root.report(err || out || "That did not work", true, err ? e.osd : out ? o.osd : "That did not work")
