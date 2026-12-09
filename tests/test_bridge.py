@@ -2643,6 +2643,46 @@ class Screen(unittest.TestCase):
                 bridge.state_dir = saved
 
 
+class SaveFolderIsOneFolderInPictures(unittest.TestCase):
+    """The device names the folder Save writes into; the bridge makes it one
+    plain folder in Pictures whatever the name."""
+
+    def saved_where(self, device_name):
+        with tempfile.TemporaryDirectory() as d:
+            mount = os.path.join(d, "home", "mount")
+            pictures = os.path.join(d, "home", "Pictures")
+            os.makedirs(mount)
+            src = os.path.join(mount, "a.jpg")
+            open(src, "w").write("x")
+            with mock.patch.object(bridge, "storage_child", lambda args, **kw: bridge.storage_run(args)), \
+                    mock.patch.object(bridge, "device_storage_root", lambda device_id: mount), \
+                    mock.patch.object(bridge, "pictures_dir", lambda: pictures), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                code = bridge.save_file("dev", src, device_name)
+            found = [os.path.relpath(os.path.join(top, f), d)
+                     for top, _dirs, files in os.walk(d) for f in files if f == "a.jpg"]
+            return code, sorted(found)
+
+    def test_a_name_never_leaves_pictures(self):
+        mount = os.path.join("home", "mount", "a.jpg")
+        for name, folder in (("..", "Device"), (".", "Device"), (".hidden", "hidden"),
+                             ("a/../..", "a_.._.."), ("../..", "_.."), ("..\\x", "_x"),
+                             (" ..Pixel 8 ", "Pixel 8"), ("Pixel\n8\x1b", "Pixel8"), ("", "Device")):
+            with self.subTest(name=name):
+                self.assertEqual(self.saved_where(name),
+                                 (bridge.EXIT_OK, sorted([mount, os.path.join("home", "Pictures", folder, "a.jpg")])))
+
+    def test_a_folder_name_is_one_short_component(self):
+        for name in ("..", ".", ".hidden", "a/../..", "\x00", "é" * 200, ". .", "‮.."):
+            with self.subTest(name=name):
+                folder = bridge.save_folder_name(name)
+                self.assertNotIn("/", folder)
+                self.assertFalse(folder.startswith("."))
+                self.assertLessEqual(len(folder.encode("utf-8")), bridge.SAVE_FOLDER_MAX)
+                self.assertTrue(folder)
+        self.assertEqual(bridge.save_folder_name("Pixel 8"), "Pixel 8")
+
+
 class SaveFileStaysOnTheMount(unittest.TestCase):
     """Saving a file from the device reads it as opening one does."""
 

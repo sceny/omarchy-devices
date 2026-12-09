@@ -146,6 +146,7 @@ import sys
 import tempfile
 import threading
 import time
+import unicodedata
 import urllib.parse
 
 import gi
@@ -1586,14 +1587,35 @@ def copy_bounded(source, target, limit, times=None, replace=True, progress=None,
     return target
 
 
+# The longest folder name Save makes from a device's name, in UTF-8 bytes.
+SAVE_FOLDER_MAX = 128
+
+
+def save_folder_name(device_name):
+    """The device's name as one folder in Pictures, made here: the device
+    chooses its name, so no slash, no control character, no leading dot (so
+    neither "." nor ".." nor a hidden folder) and at most SAVE_FOLDER_MAX
+    bytes; "Device" when nothing is left."""
+    name = re.sub(r"[/\\]", "_", device_name or "")
+    name = "".join(c for c in name if not unicodedata.category(c).startswith("C"))
+    while name != name.strip().lstrip("."):
+        name = name.strip().lstrip(".")
+    while len(name.encode("utf-8")) > SAVE_FOLDER_MAX:
+        name = name[:-1]
+    return name.rstrip() or "Device"
+
+
 def save_file(device_id, path, device_name):
     """A copy of a file from the device in Pictures/<device name>/, with its
     own date; never over another file, and not twice. The device's storage is
     read only in the storage child, which stops when the mount stops
     answering, and only inside the device's own active mount."""
-    folder_name = re.sub(r"[/\\]", "_", device_name.strip()) or "Device"
-    folder = os.path.join(pictures_dir(), folder_name)
-    shown = os.path.join(os.path.basename(pictures_dir()), folder_name)
+    folder_name = save_folder_name(device_name)
+    pictures = pictures_dir()
+    folder = os.path.join(pictures, folder_name)
+    if os.path.dirname(os.path.normpath(folder)) != os.path.normpath(pictures):
+        return say("It is not a folder in %s" % os.path.basename(pictures), EXIT_FAILED, osd="")
+    shown = os.path.join(os.path.basename(pictures), folder_name)
     try:
         root = device_storage_root(device_id)
         os.makedirs(folder, exist_ok=True)
