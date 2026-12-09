@@ -2679,6 +2679,8 @@ function featuresSummary(rows) {
 // notifications stopped arriving, "broke" the contacts permission is gone
 // again (the panel adds the failed Allow).
 // Demo: KDE Connect's own text for a mount that failed ("unmounted").
+// Demo: this computer's network, where the demo's devices were last seen.
+var DEMO_NETWORK = "192.168.1.0/24"
 var DEMO_MOUNT_ERROR = "Error when accessing filesystem. sshfs finished with exit code 1"
 function demoFeatures(kind) {
   var plugins = {}

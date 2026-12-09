@@ -921,6 +921,9 @@ Item {
   property var setupFixing: ({})
   // This computer's network ("192.168.1.0/24"), from the doctor.
   property string setupNetwork: ""
+  // The network the panel names: a demo's is made up (Model.DEMO_NETWORK),
+  // never this computer's, since pictures for the docs come from the demo.
+  readonly property string shownNetwork: demo ? Model.DEMO_NETWORK : setupNetwork
 
   // ---- Reconnect: look for devices again (Model.awayState) ----
   // When the last search started (Reconnect, the panel opening on an away
