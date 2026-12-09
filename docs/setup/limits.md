@@ -21,6 +21,8 @@ The panel shows what KDE Connect sends. Today it does not:
   panel never takes part in a clipboard transfer or a drag, which would
   freeze the shell on a program that never answers;
 - keep each player's **position**: only the playing one has a seek bar;
+- **save** a gallery file larger than 4 GB, or open one larger than 2 GB:
+  copy it with Files instead;
 - on an **iPhone**, share notifications, texts, media or contacts: files
   and the clipboard only, while the app is open.
 

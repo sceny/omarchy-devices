@@ -350,9 +350,18 @@ finding blocks the pull request.
   Tests: `tests/test_panel_rules.py`
   (`NothingScriptedFocusesAFieldThroughAHandlerOrAKey`).
 - A file read from the device's storage is opened through one door
-  (`open_in_storage`: never through a link, only inside the mount, a regular
-  file), by the saving of a copy as by the opening of one.
-  Tests: `tests/test_bridge.py` (`SaveFileStaysOnTheMount`, `OpenFromDevice`).
+  (`open_in_storage`: never through a link, a regular file, only inside the
+  root it is given, which every caller must give: the selected device's
+  active mount, `device_storage_root`, never found from the path; no mount,
+  or `/`, is refused), by the saving of a copy as by the opening of one.
+  What it reads reaches this computer's disk only through one writer
+  (`copy_bounded`: a byte limit checked while reading, `SAVE_MAX` for Save,
+  `OPEN_CACHE_MAX` for the cache; a temporary file in the destination folder,
+  removed on any failure; the final name only once complete). A function
+  that opens the storage and writes, or hands the open file anywhere but the
+  writer, fails the build naming file:line.
+  Tests: `tests/test_bridge.py` (`SaveFileStaysOnTheMount`, `OpenFromDevice`,
+  `BoundedCopy`, `StorageRoot`, `StorageWritesGoThroughTheWriter`).
 - A file from the device reaches `open-file` / `gio open` only through one
   gate (`open_file`, `--from-device` or `--local`): what the file holds
   decides whether it is a picture (then only the sandbox's copy opens, and

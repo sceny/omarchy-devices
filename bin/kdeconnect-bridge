@@ -27,13 +27,14 @@ not re-printed, so the shell only wakes when something moved.
   kdeconnect-bridge photos <device> [count]        the newest photos and screenshots on
                                               it, with thumbnails, as JSON
   kdeconnect-bridge photos-cached <device>         the last list, at once (from the cache)
-  kdeconnect-bridge save-file <path> <name>        a copy in Pictures/<name>/
+  kdeconnect-bridge save-file <device> <path> <name>   a copy in Pictures/<name>/
   kdeconnect-bridge received-dismiss <device> <path>   forget one received file
-  kdeconnect-bridge open-file <path>               in its app (uwsm-app, GIO's default),
-                                              else shown in Files
-  kdeconnect-bridge copy-file <path> [--local]   the file on the clipboard
+  kdeconnect-bridge open-file <path> [--local <device>]   in its app (uwsm-app, GIO's default),
+                                              else shown in Files (--local: read over
+                                              the device's storage, inside its mount)
+  kdeconnect-bridge copy-file <path> [--local <device>]   the file on the clipboard
                                               (a picture as the sandbox's JPEG, as open-file)
-  kdeconnect-bridge storage-copy open|save <path> [folder]   the read of the device's storage,
+  kdeconnect-bridge storage-copy open|save <root> <path> [folder]   the read of the device's storage,
                                               in the child that save-file, open-file and
                                               copy-file --local stop when it stalls
   kdeconnect-bridge outgoing-picture pick|pasted [path]   a picture to attach to a text,
@@ -1499,40 +1500,86 @@ def save_target(folder, name, size):
     return target
 
 
-def save_copy(path, folder, progress=None):
+# The largest file Save to Pictures copies: a long phone video, not the
+# device's whole storage, so a device cannot fill this computer's disk.
+SAVE_MAX = 4 << 30
+
+
+def save_copy(path, folder, root, limit=SAVE_MAX, progress=None, part=None):
     """Copies the device's file into `folder` (save_target names it), with its
     own date: the copy's path, or None when the same file is already there.
     The device decides what is on its storage link, so the source is opened
-    as `local_copy` opens it: never through a link, never outside the mount.
-    Runs in the storage child (`storage_child`); `progress` hears each chunk."""
-    with open_in_storage(path) as source:
+    as `local_copy` opens it: never through a link, never outside the mount
+    (`root`), and written only through `copy_bounded`. Runs in the storage
+    child (`storage_child`); `progress` hears each chunk, `part` the
+    temporary file's path."""
+    with open_in_storage(path, root) as source:
         info = os.fstat(source.fileno())
         target = save_target(folder, os.path.basename(path), info.st_size)
         if target is None:
             return None
-        with open(target, "xb") as out:
+        return copy_bounded(source, target, limit, times=(info.st_atime_ns, info.st_mtime_ns),
+                            replace=False, progress=progress, part=part)
+
+
+def copy_bounded(source, target, limit, times=None, replace=True, progress=None, part=None):
+    """The one writer of what is read from the device's storage: `source`
+    (an open file from `open_in_storage`) copied to `target` through a
+    temporary file in the same folder, read up to `limit` bytes and refused
+    past it while reading (the size the device reports proves nothing), the
+    temporary file removed on any failure, and given the final name only
+    when complete: linked, never over another file, or with `replace`
+    renamed over the copy it supersedes. `times` (atime_ns, mtime_ns) dates
+    the copy. `part` hears the temporary file's path before the first byte
+    is read, so the parent removes it when it kills a copy that stalled (a
+    kill runs no cleanup here). Returns `target`."""
+    if os.fstat(source.fileno()).st_size > limit:
+        raise OSError(errno.EFBIG, "It is larger than the copies kept here")
+    folder, name = os.path.split(target)
+    fd, tmp = tempfile.mkstemp(dir=folder, prefix="." + name[:64] + ".", suffix=".part")
+    try:
+        if part:
+            part(tmp)
+        copied = 0
+        with os.fdopen(fd, "wb") as out:
             while True:
-                chunk = source.read(1 << 20)
+                chunk = source.read(min(1 << 20, limit + 1 - copied))
                 if not chunk:
                     break
+                copied += len(chunk)
+                if copied > limit:
+                    raise OSError(errno.EFBIG, "It is larger than the copies kept here")
                 out.write(chunk)
                 if progress:
                     progress()
-        os.utime(target, ns=(info.st_atime_ns, info.st_mtime_ns))
+        if times:
+            os.utime(tmp, ns=times)
+        if replace:
+            os.replace(tmp, target)
+        else:
+            os.link(tmp, target)
+            os.remove(tmp)
+    except BaseException:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        raise
     return target
 
 
-def save_file(path, device_name):
+def save_file(device_id, path, device_name):
     """A copy of a file from the device in Pictures/<device name>/, with its
     own date; never over another file, and not twice. The device's storage is
     read only in the storage child, which stops when the mount stops
-    answering."""
+    answering, and only inside the device's own active mount."""
     folder_name = re.sub(r"[/\\]", "_", device_name.strip()) or "Device"
     folder = os.path.join(pictures_dir(), folder_name)
     shown = os.path.join(os.path.basename(pictures_dir()), folder_name)
     try:
+        root = device_storage_root(device_id)
         os.makedirs(folder, exist_ok=True)
-        target = storage_child(["save", path, folder])
+        target = storage_child(["save", root, path, folder])
     except OSError as error:
         if error.errno in (errno.ENOENT, errno.ELOOP, errno.EXDEV, errno.EINVAL):
             if error.errno == errno.ENOENT:
@@ -1573,35 +1620,40 @@ def open_cache():
     return path
 
 
-def storage_root(path, run=None):
-    """The mount the file is on, where the device's storage link begins: asked
-    of `findmnt` in a child with a limit, as `is_mount_point` is, since
-    `os.path.ismount` stats each folder in this process and a mount that
-    stopped answering hangs the caller. A mount that does not answer is an
-    error, never a guess. `-C` keeps `findmnt` from resolving a link in the
-    folder: the device decides what is in its storage, and a folder it linked
-    out of the mount would otherwise give the mount of the link's target as
-    the root, which the containment check in `open_in_storage` relies on."""
-    run = run or subprocess.run
-    folder = os.path.dirname(os.path.abspath(path))
+def device_storage_root(device_id, conn=None, run=None):
+    """The device's active storage mount: KDE Connect's mount point for that
+    device's storage, only while it is mounted and answers. The root of
+    every read of the device's storage comes from the device, never from
+    the path being read: a path on no device mount would otherwise make `/`
+    its root, and every file this computer can read would pass. OSError when
+    there is no device or no active mount. Nothing here touches the mount in
+    this process (a dead one hangs its caller where no timeout reaches): the
+    point is checked as text, then asked about in children with a limit
+    (`mount_up`); the storage child resolves it (`open_in_storage`)."""
+    if not device_id:
+        raise OSError(errno.ENODEV, "No device's storage is mounted")
+    conn = conn or bus()
     try:
-        found = run(["timeout", "3", "findmnt", "-C", "-n", "-o", "TARGET", "--target", folder],
-                    capture_output=True, text=True, timeout=5)
-    except (OSError, subprocess.TimeoutExpired) as error:
-        raise OSError(errno.ETIMEDOUT, "The device's storage does not answer") from error
-    lines = found.stdout.splitlines() if found.returncode == 0 else []
-    if not lines or not lines[0].startswith("/"):
-        raise OSError(errno.EIO, "The device's storage does not answer")
-    return lines[0]
+        point = str(call(conn, device_path(device_id) + "/sftp", IFACE + ".device.sftp", "mountPoint")[0] or "")
+    except GLib.Error:
+        point = ""
+    if not point.startswith("/") or os.path.normpath(point) in ("/", "//") or not mount_up(point, run):
+        raise OSError(errno.ENODEV, "The device's storage is not mounted")
+    return point
 
 
-def open_in_storage(path, root=None):
+def open_in_storage(path, root):
     """The device's file opened for reading and nothing else: never through a
     link (the last part is opened with O_NOFOLLOW), only inside the storage
-    link's mount (`root`), checked on its folder before the open and on the
-    open file itself after it, so a folder swapped for a link in between is
-    refused. Returns the file object, which is a regular file."""
-    root = os.path.realpath(root or storage_root(path))
+    link's mount (`root`, the device's active mount from
+    `device_storage_root`, required), checked on its folder before the open
+    and on the open file itself after it, so a folder swapped for a link in
+    between is refused. Returns the file object, which is a regular file."""
+    if not root or not os.path.isabs(root):
+        raise OSError(errno.ENODEV, "The device's storage is not mounted")
+    root = os.path.realpath(root)
+    if root == "/":
+        raise OSError(errno.EXDEV, "It is outside the device's storage")
     if os.path.commonpath([os.path.realpath(os.path.dirname(os.path.abspath(path))), root]) != root:
         raise OSError(errno.EXDEV, "It is outside the device's storage")
     try:
@@ -1624,19 +1676,20 @@ def open_in_storage(path, root=None):
     return os.fdopen(fd, "rb")
 
 
-def local_copy(path, cache=None, limit=OPEN_CACHE_MAX, root=None, progress=None):
+def local_copy(path, root, cache=None, limit=OPEN_CACHE_MAX, progress=None, part=None):
     """A copy of the device's file in the cache, under its own name (apps
     show it): the one already there while the file is unchanged. The device
     decides what is on its storage link, so the source is never a link to a
     file of this computer, never anything but a regular file, and never
     larger than the cache holds: it is opened without following a link, its
-    folder must resolve inside the link's mount (`root`) before the open and
-    the open file itself must after it (a folder swapped for a link in
-    between is refused), and the copy is read from that open file, up to
-    `limit` bytes. Runs in the storage child (`storage_child`); `progress`
-    hears each chunk."""
-    cache = cache or open_cache()
+    folder must resolve inside the device's mount (`root`) before the open
+    and the open file itself must after it (a folder swapped for a link in
+    between is refused), and the copy is read from that open file through
+    `copy_bounded`, up to `limit` bytes. Runs in the storage child
+    (`storage_child`); `progress` hears each chunk, `part` the temporary
+    file's path."""
     with open_in_storage(path, root) as source:
+        cache = cache or open_cache()
         st = os.fstat(source.fileno())
         if st.st_size > limit:
             raise OSError(errno.EFBIG, "It is larger than the copies kept here")
@@ -1650,28 +1703,7 @@ def local_copy(path, cache=None, limit=OPEN_CACHE_MAX, root=None, progress=None)
         except OSError:
             pass
         os.makedirs(folder, exist_ok=True)
-        tmp = target + ".part"
-        copied = 0
-        try:
-            with open(tmp, "wb") as out:
-                while True:
-                    chunk = source.read(min(1 << 20, limit + 1 - copied))
-                    if not chunk:
-                        break
-                    copied += len(chunk)
-                    if copied > limit:
-                        raise OSError(errno.EFBIG, "It is larger than the copies kept here")
-                    out.write(chunk)
-                    if progress:
-                        progress()
-        except BaseException:
-            try:
-                os.remove(tmp)
-            except OSError:
-                pass
-            raise
-    os.utime(tmp, (st.st_atime, st.st_mtime))
-    os.replace(tmp, target)
+        copy_bounded(source, target, limit, times=(st.st_atime_ns, st.st_mtime_ns), progress=progress, part=part)
     os.utime(folder)
     trim_cache(cache, limit, keep=folder)
     return target
@@ -1683,14 +1715,17 @@ STORAGE_STALL_S = 20
 
 
 def storage_child(args, stall=STORAGE_STALL_S, cmd=None):
-    """Runs a copy from the device's storage (`storage-copy open <path>` or
-    `save <path> <folder>`) in a child of its own and returns what it gives
+    """Runs a copy from the device's storage (`storage-copy open <root> <path>`
+    or `save <root> <path> <folder>`) in a child of its own and returns what it gives
     (the copy's path, or None). A mount that stops answering blocks whoever
     reads it, in the kernel, where no timeout reaches: the child does every
     read of the mount (the lookup of its root, the open, the copy), reports
     each chunk it copies, and is killed, never waited on, once it reports
-    nothing for `stall` seconds. Raises OSError as the copy does; ETIMEDOUT
-    when the storage stopped answering. `cmd` replaces the child in tests."""
+    nothing for `stall` seconds. A kill runs no cleanup in the child, so the
+    temporary file it named (`part`) is removed here, when it is one of the
+    writer's in the copy's own folder (`storage_part`). Raises OSError as
+    the copy does; ETIMEDOUT when the storage stopped answering. `cmd`
+    replaces the child in tests."""
     cmd = cmd or [sys.executable, os.path.realpath(__file__), "storage-copy"] + list(args)
     child = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                              stderr=subprocess.DEVNULL, start_new_session=True)
@@ -1709,6 +1744,7 @@ def storage_child(args, stall=STORAGE_STALL_S, cmd=None):
         child.wait(timeout=stall)
     except (OSError, subprocess.TimeoutExpired) as error:
         child.kill()
+        remove_part(out, args)
         if isinstance(error, OSError) and error.errno == errno.ETIMEDOUT:
             raise
         raise OSError(errno.ETIMEDOUT, "The device's storage does not answer") from error
@@ -1718,30 +1754,67 @@ def storage_child(args, stall=STORAGE_STALL_S, cmd=None):
     try:
         result = json.loads(lines[-1])
     except (IndexError, ValueError):
+        remove_part(out, args)
         raise OSError(errno.EIO, "The copy from the device stopped") from None
     if not result.get("ok"):
         raise OSError(result.get("errno") or errno.EIO, result.get("error") or "The copy from the device failed")
     return result.get("path")
 
 
-def storage_run(args, progress=None):
+def storage_part(args):
+    """The folder the copy `args` writes in (its temporary file's too):
+    `save`'s folder, else the copy's own folder in the open cache."""
+    if len(args) == 4 and args[0] == "save":
+        return args[3]
+    if len(args) == 3 and args[0] == "open":
+        return os.path.join(open_cache(), hashlib.sha1(args[2].encode()).hexdigest()[:16])
+    return None
+
+
+def remove_part(out, args):
+    """Removes the temporary file a killed storage child named (a `part`
+    line of its output), only a writer's hidden `.part` file directly in the
+    copy's folder: the line is the child's, but nothing else is removed."""
+    folder = storage_part(args)
+    for line in out.decode(errors="replace").splitlines():
+        if not line.startswith("part "):
+            continue
+        try:
+            tmp = json.loads(line[5:])
+        except ValueError:
+            continue
+        name = os.path.basename(tmp) if isinstance(tmp, str) else ""
+        if folder and os.path.dirname(tmp) == folder and name.startswith(".") and name.endswith(".part"):
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+
+
+def storage_run(args, progress=None, part=None):
     """What the storage child does (`storage_child`): the copy's path, or
-    None (saved already)."""
-    if len(args) == 2 and args[0] == "open":
-        return local_copy(args[1], progress=progress)
-    if len(args) == 3 and args[0] == "save":
-        return save_copy(args[1], args[2], progress=progress)
-    raise OSError(errno.EINVAL, "storage-copy needs open <path> or save <path> <folder>")
+    None (saved already). `root` is the device's mount, which the parent
+    found (`device_storage_root`)."""
+    if len(args) == 3 and args[0] == "open":
+        return local_copy(args[2], args[1], progress=progress, part=part)
+    if len(args) == 4 and args[0] == "save":
+        return save_copy(args[2], args[3], args[1], progress=progress, part=part)
+    raise OSError(errno.EINVAL, "storage-copy needs open <root> <path> or save <root> <path> <folder>")
 
 
 def storage_copy(args):
-    """The storage child's side (`storage_child`): one line per chunk copied,
-    then the result as JSON."""
+    """The storage child's side (`storage_child`): its temporary file's path
+    (`part <JSON>`, a device's file name may hold a line break), one line
+    per chunk copied, then the result as JSON."""
     def tick():
         sys.stdout.write("+\n")
         sys.stdout.flush()
+
+    def named(tmp):
+        sys.stdout.write("part %s\n" % json.dumps(tmp))
+        sys.stdout.flush()
     try:
-        result = {"ok": True, "path": storage_run(args, progress=tick)}
+        result = {"ok": True, "path": storage_run(args, progress=tick, part=named)}
     except OSError as error:
         result = {"ok": False, "errno": error.errno, "error": error.strerror or str(error)}
     print(json.dumps(result))
@@ -1793,8 +1866,8 @@ def looks_like_picture(path):
 def open_file(path, launch=None, local=False, from_device=False):
     """Opens a file in its app, as Omarchy launches apps (uwsm-app), or
     when no app can open its type, shows it selected in Files and says so.
-    The one gate for a file from the device (`local`: read over its
-    storage; `from_device`: received or fetched): what it holds decides, not
+    The one gate for a file from the device (`local`: the id of the device
+    whose storage it is read over; `from_device`: received or fetched): what it holds decides, not
     its name, and a picture opens as a copy decoded in the sandbox
     (safe_full_picture), never as the device's bytes; one that does not
     decode is not opened. `launch` runs a command (replaced in tests)."""
@@ -1803,7 +1876,7 @@ def open_file(path, launch=None, local=False, from_device=False):
     if local:
         # Nothing here touches the device's storage: the child reads it.
         try:
-            path = storage_child(["open", path])
+            path = storage_child(["open", device_storage_root(local), path])
         except OSError as error:
             if error.errno == errno.ENOENT:
                 return say("The file is gone", EXIT_FAILED)
@@ -1830,7 +1903,8 @@ def open_file(path, launch=None, local=False, from_device=False):
 
 def copy_file(path, local=False, run=None):
     """The file on the clipboard, through the same gate as open_file: a copy
-    is made here first (`local`: the file is read over the device's storage),
+    is made here first (`local`: the id of the device whose storage the file
+    is read over),
     what it holds decides, and a picture goes out only as the sandbox's JPEG
     (image data), never as the device's bytes; one that does not decode
     copies nothing. Anything else goes out as a URI list naming the copy
@@ -1842,7 +1916,7 @@ def copy_file(path, local=False, run=None):
     try:
         if local:
             # Nothing here touches the device's storage: the child reads it.
-            path = storage_child(["open", path])
+            path = storage_child(["open", device_storage_root(local), path])
         picture = looks_like_picture(path)
     except OSError as error:
         return say("Could not read it: %s" % (error.strerror or error), EXIT_FAILED, osd="")
@@ -1859,6 +1933,15 @@ def copy_file(path, local=False, run=None):
     except (OSError, subprocess.SubprocessError) as error:
         return say(str(error), EXIT_FAILED, osd="")
     return say("Copied")
+
+
+def flag_value(args, flag):
+    """The word after `flag` in `args`, or None (no flag, nothing after it,
+    or another flag after it)."""
+    if flag not in args:
+        return None
+    i = args.index(flag) + 1
+    return args[i] if i < len(args) and not args[i].startswith("--") else None
 
 
 def start_notify_monitor(on_record):
@@ -7926,9 +8009,9 @@ def main(argv):
         print(json.dumps(cached_photos(argv[1]), ensure_ascii=False))
         return EXIT_OK
     if argv[0] == "save-file":
-        if len(argv) < 3:
-            return say("save-file needs a path and the device's name", EXIT_FAILED)
-        return save_file(argv[1], argv[2])
+        if len(argv) < 4:
+            return say("save-file needs the device, a path and the device's name", EXIT_FAILED)
+        return save_file(argv[1], argv[2], argv[3])
     if argv[0] == "storage-copy":
         return storage_copy(argv[1:])
     if argv[0] == "received-dismiss":
@@ -7939,8 +8022,10 @@ def main(argv):
         entries[:] = [e for e in entries if e.get("path") != argv[2]]
         save_received(path, entries)
         return EXIT_OK
+    if argv[0] in ("open-file", "copy-file") and "--local" in argv[2:] and not flag_value(argv[2:], "--local"):
+        return say("--local needs the device's id", EXIT_FAILED)
     if argv[0] == "open-file":
-        return open_file(argv[1] if len(argv) > 1 else "", local="--local" in argv[2:], from_device="--from-device" in argv[2:])
+        return open_file(argv[1] if len(argv) > 1 else "", local=flag_value(argv[2:], "--local"), from_device="--from-device" in argv[2:])
     if argv[0] == "safe-art":
         # A safe copy of a track's art (a file in KDE Connect's art cache),
         # for the panel to show: its path, or nothing.
@@ -7950,7 +8035,7 @@ def main(argv):
         print(json.dumps(outgoing_picture(argv[1] if len(argv) > 1 else "", argv[2] if len(argv) > 2 else ""), ensure_ascii=False))
         return EXIT_OK
     if argv[0] == "copy-file":
-        return copy_file(argv[1] if len(argv) > 1 else "", local="--local" in argv[2:])
+        return copy_file(argv[1] if len(argv) > 1 else "", local=flag_value(argv[2:], "--local"))
     if argv[0] == "doctor":
         print(json.dumps(doctor()))
         return EXIT_OK
