@@ -942,6 +942,17 @@ class HarnessTestsGoWithTheHarness(unittest.TestCase):
                     self.assertIn('os.environ.get("SANDBOX_HARNESS_ADDED", "")', text)
                     self.assertNotRegex(text, r"(?m)^import test_workflows", "the commit may have no tests/test_workflows.py")
 
+    def test_a_harness_test_reads_none_of_the_plugins_code(self):
+        # R3 on b0a4d42 after #774: develop's test_regression.py asserted develop's
+        # Model.readyRows in a candidate cut before it. The plugin's code is the
+        # commit's; a test of it belongs to the commit's own tests.
+        plugin = re.compile(r'ROOT\s*/\s*"[\w.]+\.(?:js|qml)"|os\.path\.join\(ROOT,\s*"[\w.]+\.(?:js|qml)"\)')
+        for path in self.listed:
+            with open(os.path.join(ROOT, path)) as f:
+                found = plugin.findall(f.read())
+            with self.subTest(path=path):
+                self.assertEqual(found, [], f"{path} reads the plugin's code; test it in a test the commit carries")
+
     def test_skipped_on_a_commit_that_lacks_it_and_run_on_one_that_has_it(self):
         for added, skipped in (("tests/test_public_text.py", True), ("tests/test_rig.py", False), ("", False)):
             with self.subTest(added=added):
