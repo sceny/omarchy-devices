@@ -1555,10 +1555,19 @@ function isDialable(address) {
 }
 
 // Threads as the phone sends them without the contacts permission: no
-// names, so each title is its numbers (the demo under "ask" and "broke").
+// names, so each title is its numbers (the demo under "ask" and "broke"), and
+// a group's snippet leads with its sender's number, not the name.
 function threadsWithoutNames(threads) {
   return (threads || []).map(function(t) {
-    return Object.assign({}, t, { names: (t.names || []).map(function() { return "" }) })
+    var names = t.names || [], addresses = t.addresses || [], snippet = t.snippet
+    for (var i = 0; i < names.length; i++) {
+      var lead = names[i] ? names[i] + ": " : ""
+      if (lead && addresses[i] && String(snippet || "").indexOf(lead) === 0) {
+        snippet = formatNumber(addresses[i]) + ": " + snippet.slice(lead.length)
+        break
+      }
+    }
+    return Object.assign({}, t, { names: names.map(function() { return "" }), snippet: snippet })
   })
 }
 
