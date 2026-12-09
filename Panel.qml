@@ -5135,10 +5135,25 @@ Panel {
                   readonly property bool current: tabBox.onSettings ? !!root.scopeDevice && root.scopeDevice.id === modelData.id
                     : !!root.device && root.device.id === modelData.id
                   iconText: Model.deviceIcon(modelData, tabProfile)
-                  // Its marks, in its own glyphs: the count, a low battery.
+                  // Its marks: a low battery in its own glyph after the name;
+                  // the count is the bar's bubble on its icon (CountBubble),
+                  // never a number beside a name that may end in one.
                   text: Model.deviceTitle(modelData, tabProfile)
-                    + (news.notifications > 0 ? " " + news.notifications : "")
                     + (news.lowBattery ? " " + String.fromCodePoint(0xF0083) : "")
+                  leftAlign: true
+                  TextMetrics {
+                    id: tabIconMetrics
+                    font.family: tab.fontFamily
+                    font.pixelSize: tab.iconSize
+                    text: tab.iconText
+                  }
+                  CountBubble {
+                    count: tab.news.notifications
+                    fontFamily: tab.fontFamily
+                    height: Math.max(9, Math.round(tab.iconSize * 0.72))
+                    x: tab._reservedContentLeftInset + tabIconMetrics.advanceWidth - width * 0.55
+                    y: tab.height / 2 - tabIconMetrics.height / 2 - height * 0.2
+                  }
                   selected: current
                   bordered: true
                   // Dimmed while away, and on the Messages page for a device
@@ -7209,23 +7224,12 @@ Panel {
           font.pixelSize: Style.font.body + 2
         }
         // The bubble is a count on the device glyph: drawn as the bar does.
-        Rectangle {
+        CountBubble {
           id: bubbleDot
-          visible: barTile.tile.key === "bubble"
+          count: barTile.tile.key === "bubble" ? Number(barTile.tile.sample) || 0 : 0
+          fontFamily: root.fontFamily
           anchors.centerIn: parent
           height: Math.round(sampleText.implicitHeight * 0.62)
-          width: height
-          radius: height / 2
-          color: Color.urgent
-          Text {
-            textFormat: Text.PlainText
-            anchors.centerIn: parent
-            text: barTile.tile.sample || ""
-            color: "white"
-            font.family: root.fontFamily
-            font.pixelSize: Math.max(6, parent.height * 0.72)
-            font.bold: true
-          }
         }
       }
       Text {

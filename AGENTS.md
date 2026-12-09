@@ -95,6 +95,7 @@ clipboard settings in KDE Connect's config (*Rules*).
 | `AppsView.qml`, `AppTile.qml`, `AppPinRow.qml`, `KeyedApps.qml` | the All apps page, an app's tile, the pinned row, and a row's apps kept as tiles while it changes (the Apps section and the page) |
 | `ScreenTurn.qml` | a docked screen turning or folding: the card that turns or morphs to its new place while the window moves under it |
 | `QrCode.qml` | every QR code the panel shows: the app's store page, adb's pairing |
+| `CountBubble.qml` | a device's notification count as a bubble on its glyph: the bar's chip, its tile in edit mode, the device tabs |
 | `PairingPopup.qml`, `PairingKey.qml` | the card under the bar when a device asks to pair, and the key as every pairing card draws it |
 | `PanelField.qml` | every text field: Esc steps back the same way everywhere |
 | `KeyCap.qml` | one key drawn as a key cap: the Keys page and the Screen and apps page |
