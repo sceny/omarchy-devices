@@ -171,7 +171,6 @@ Item {
                 color: overlay.dim
                 font.family: overlay.fontFamily
                 font.pixelSize: Style.font.bodySmall
-                font.bold: true
                 font.letterSpacing: Math.max(1, Math.round(overlay.bodySize * 0.15))
               }
               MouseArea {
@@ -273,6 +272,7 @@ Item {
     glideY.start()
   }
   onCursorChanged: Qt.callLater(follow)
+  onGroupsChanged: Qt.callLater(follow)
   onShownChanged: Qt.callLater(follow)
   NumberAnimation { id: glideY; target: flick; property: "contentY"; duration: Model.MOTION.inMs * overlay.motion; easing.type: Easing.OutCubic }
 }
