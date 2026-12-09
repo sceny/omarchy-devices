@@ -1554,6 +1554,14 @@ function isDialable(address) {
   return a.replace(/\D/g, "").length >= 7
 }
 
+// Threads as the phone sends them without the contacts permission: no
+// names, so each title is its numbers (the demo under "ask" and "broke").
+function threadsWithoutNames(threads) {
+  return (threads || []).map(function(t) {
+    return Object.assign({}, t, { names: (t.names || []).map(function() { return "" }) })
+  })
+}
+
 // A thread's title: contact names where known, else formatted numbers; a
 // group lists up to three and counts the rest.
 function threadTitle(names, addresses) {

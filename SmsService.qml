@@ -185,13 +185,21 @@ Item {
     demoThreadsTimer.restart()
   }
 
+  function showDemoThreads() {
+    var threads = Model.demoThreads(undefined, demoKind)
+    if (!demoContactsAllowed) threads = Model.threadsWithoutNames(threads)
+    setThreads(threads.map(threadRow))
+  }
+  // The demo's contacts allowed or taken back: its conversations are named
+  // again, or show their numbers, as a device's would.
+  onDemoContactsAllowedChanged: if (demo && ready) { showDemoThreads(); modelRevision++ }
+
   Timer {
     id: demoThreadsTimer
     interval: sms.demoDelay
     onTriggered: {
       if (!sms.demo) return
-      var threads = Model.demoThreads(undefined, sms.demoKind)
-      setThreads(threads.map(threadRow))
+      sms.showDemoThreads()
       sms.ready = true
       sms.modelRevision++
     }

@@ -235,6 +235,15 @@ test("messages: numbers, titles, avatars", () => {
   assert.equal(M.avatarInitial("+1 514"), "#")
 })
 
+test("messages: the demo's threads without the contacts permission show numbers", () => {
+  const threads = M.demoThreads(0, "")
+  const bare = M.threadsWithoutNames(threads)
+  assert.equal(bare.length, threads.length)
+  for (const t of bare) assert.equal(M.threadTitle(t.names, t.addresses), M.threadTitle([], t.addresses))
+  assert.ok(threads.some(t => t.names.some(n => n)), "the demo's threads are named with the permission")
+  assert.ok(M.demoFeatures("ask").permissions.contacts === false && M.demoFeatures("").permissions.contacts === true)
+})
+
 test("isDialable: phone numbers only, never a short code or a sender name", () => {
   assert.equal(M.isDialable("+15145550123"), true)
   assert.equal(M.isDialable("514-555-0123"), true)
