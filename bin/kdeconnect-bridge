@@ -1519,10 +1519,23 @@ def save_copy(path, folder, root, limit=SAVE_MAX, progress=None, part=None):
         if target is None:
             return None
         return copy_bounded(source, target, limit, times=(info.st_atime_ns, info.st_mtime_ns),
-                            replace=False, progress=progress, part=part)
+                            replace=False, progress=progress, part=part, mode=0o666 & ~process_umask())
 
 
-def copy_bounded(source, target, limit, times=None, replace=True, progress=None, part=None):
+def process_umask():
+    """This process's umask, read without changing it: the bridge runs
+    threads, and `os.umask` sets the mask to read it."""
+    try:
+        with open("/proc/self/status") as status:
+            for line in status:
+                if line.startswith("Umask:"):
+                    return int(line.split()[1], 8)
+    except (OSError, ValueError, IndexError):
+        pass
+    return 0o022
+
+
+def copy_bounded(source, target, limit, times=None, replace=True, progress=None, part=None, mode=None):
     """The one writer of what is read from the device's storage: `source`
     (an open file from `open_in_storage`) copied to `target` through a
     temporary file in the same folder, read up to `limit` bytes and refused
@@ -1530,14 +1543,19 @@ def copy_bounded(source, target, limit, times=None, replace=True, progress=None,
     temporary file removed on any failure, and given the final name only
     when complete: linked, never over another file, or with `replace`
     renamed over the copy it supersedes. `times` (atime_ns, mtime_ns) dates
-    the copy. `part` hears the temporary file's path before the first byte
-    is read, so the parent removes it when it kills a copy that stalled (a
-    kill runs no cleanup here). Returns `target`."""
+    the copy. `mode` gives the copy those permissions (a saved copy is the
+    user's file, `0666 & ~umask` as any new file of theirs); without it the
+    copy stays private to its owner, as the temporary file is made. `part`
+    hears the temporary file's path before the first byte is read, so the
+    parent removes it when it kills a copy that stalled (a kill runs no
+    cleanup here). Returns `target`."""
     if os.fstat(source.fileno()).st_size > limit:
         raise OSError(errno.EFBIG, "It is larger than the copies kept here")
     folder, name = os.path.split(target)
     fd, tmp = tempfile.mkstemp(dir=folder, prefix="." + name[:64] + ".", suffix=".part")
     try:
+        if mode is not None:
+            os.fchmod(fd, mode)
         if part:
             part(tmp)
         copied = 0

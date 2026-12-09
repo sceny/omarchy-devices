@@ -15,6 +15,7 @@ import importlib.util
 import os
 import subprocess
 import shutil
+import stat
 import sys
 import tempfile
 import unittest
@@ -2807,6 +2808,30 @@ class BoundedCopy(unittest.TestCase):
                 bridge.copy_bounded(source, target, 100, replace=False)
         self.assertEqual(os.listdir(self.out), ["VID_1.mp4"])
         self.assertEqual(open(target).read(), "the user's")
+
+    def test_a_saved_copy_has_the_umask_mode(self):
+        src = self.device_file(b"x" * 10)
+        os.chmod(src, 0o600)
+        for mask in (0o022, 0o077, 0o002):
+            with self.subTest(umask=oct(mask)), mock.patch.object(bridge, "process_umask", lambda: mask):
+                target = bridge.save_copy(src, self.out, self.mount)
+                self.assertEqual(stat.S_IMODE(os.stat(target).st_mode), 0o666 & ~mask)
+                os.remove(target)
+
+    def test_the_umask_is_read_and_left_as_it_was(self):
+        old = os.umask(0o027)
+        try:
+            self.assertEqual(bridge.process_umask(), 0o027)
+            self.assertEqual(os.umask(0o027), 0o027)
+        finally:
+            os.umask(old)
+
+    def test_an_opened_copy_stays_private(self):
+        src = self.device_file(b"x" * 10)
+        cache = os.path.join(self.d, "cache")
+        os.makedirs(cache)
+        copy = bridge.local_copy(src, self.mount, cache)
+        self.assertEqual(stat.S_IMODE(os.stat(copy).st_mode), 0o600)
 
     def test_the_save_limit_is_stated(self):
         self.assertEqual(bridge.SAVE_MAX, 4 << 30)
