@@ -25,7 +25,9 @@
 #   dev/rig adopt [--owner PID|none] [--ttl SECONDS]
 #                                        give a running rig a new owner and a fresh TTL
 #   dev/rig logs [shell|compositor|emulator|kdeconnectd|bus|adb|keeper|stubs]
-#   dev/rig theme see-through|opaque     the shell's surfaces see-through over a checkerboard,
+#   dev/rig theme see-through|glossy|opaque
+#                                        the shell's surfaces see-through over a checkerboard,
+#                                        glossy (see-through, Omarchy's Glassy blur behind),
 #                                        or the opaque default on its flat desktop
 #   dev/rig exec -- <command...>         run a command inside the rig (sandbox, bus, namespace)
 #   dev/rig verify-clean                 prove no rig has left anything behind
@@ -738,7 +740,12 @@ cmd_logs() {
 # dark, where a see-through surface looks the same as an opaque one, so
 # see-through also lays a checkerboard wallpaper under the surfaces, through
 # the shell's own background (its link and its `background` IPC), and fails
-# unless a shot shows it. Opaque takes both away again.
+# unless a shot shows it. Glossy is see-through with Omarchy's Glassy on: its
+# own toggles/window-glassy.lua, run in the rig's Hyprland (blur on, and the
+# blur rule for the shell's surfaces, the panels' omarchy-keyboard-panel
+# included), and fails unless Hyprland reads blur on. Opaque takes all of it
+# away again; see-through and opaque load the rig's own config again, which
+# has blur off and none of Omarchy's rules.
 rig_backdrop_shows() {
   # rig_backdrop_shows <shot.png> — a row near the bottom, below the panel,
   # shows the checkerboard's light squares; a flat desktop has none.
@@ -759,19 +766,11 @@ sys.exit(0 if light >= 0.3 * len(xs) else 1)
 PY
 }
 
-cmd_theme() {
-  rig_select || rig_die "no rig for this owner"
-  rig_export_env
-  rig_guard_sandbox
-  rig_guard_nested_shell
-  rig_guard_nested_display
-  local file="$RIG_HOME/.config/omarchy/shell.toml"
-  local link="$XDG_STATE_HOME/omarchy/current/background"
-  local backdrop="$XDG_CACHE_HOME/rig-backdrop.png" shot="$RIG_EVIDENCE/theme-backdrop.png"
-  case ${1:-} in
-  see-through)
-    mkdir -p "${file%/*}" "${link%/*}" "${backdrop%/*}" "$RIG_EVIDENCE" || rig_die "theme: cannot make its folders"
-    cat >"$file" <<'TOML' || rig_die "theme: cannot write $file"
+rig_theme_see_through() {
+  # rig_theme_see_through <shell.toml> <background link> <backdrop.png> <shot.png>
+  local file=$1 link=$2 backdrop=$3 shot=$4
+  mkdir -p "${file%/*}" "${link%/*}" "${backdrop%/*}" "$RIG_EVIDENCE" || rig_die "theme: cannot make its folders"
+  cat >"$file" <<'TOML' || rig_die "theme: cannot write $file"
 [bar]
 background-alpha = 0.6
 
@@ -788,25 +787,61 @@ background-alpha = 0.6
 [notifications]
 background-alpha = 0.6
 TOML
-    [[ -s $backdrop ]] || ffmpeg -loglevel error -y -f lavfi \
-      -i "nullsrc=s=1280x720,geq=lum='if(mod(floor(X/80)+floor(Y/80),2),150,60)':cb=128:cr=128" \
-      -frames:v 1 "$backdrop" || rig_die "theme: ffmpeg could not draw the backdrop"
-    ln -sfn "$backdrop" "$link" || rig_die "theme: cannot link $link"
-    rig_background "$backdrop" || rig_die "theme: the shell's background did not answer"
-    local deadline=$((SECONDS + 5))
-    until rig_grim_wait "$shot" && rig_backdrop_shows "$shot"; do
-      ((SECONDS < deadline)) || rig_die "theme: the backdrop does not show behind the shell ($shot)"
-      sleep 0.3
-    done
+  [[ -s $backdrop ]] || ffmpeg -loglevel error -y -f lavfi \
+    -i "nullsrc=s=1280x720,geq=lum='if(mod(floor(X/80)+floor(Y/80),2),150,60)':cb=128:cr=128" \
+    -frames:v 1 "$backdrop" || rig_die "theme: ffmpeg could not draw the backdrop"
+  ln -sfn "$backdrop" "$link" || rig_die "theme: cannot link $link"
+  rig_background "$backdrop" || rig_die "theme: the shell's background did not answer"
+  local deadline=$((SECONDS + 5))
+  until rig_grim_wait "$shot" && rig_backdrop_shows "$shot"; do
+    ((SECONDS < deadline)) || rig_die "theme: the backdrop does not show behind the shell ($shot)"
+    sleep 0.3
+  done
+}
+
+rig_blur_on() { hyprctl getoption decoration:blur:enabled 2>/dev/null | grep -qx 'bool: true'; }
+
+# The rig's own config again: blur off, no rule of Omarchy's Glassy.
+rig_theme_unglossy() {
+  hyprctl reload >/dev/null || rig_die "theme: Hyprland did not reload its config"
+  ! rig_blur_on || rig_die "theme: blur is still on after the reload"
+}
+
+cmd_theme() {
+  rig_select || rig_die "no rig for this owner"
+  rig_export_env
+  rig_guard_sandbox
+  rig_guard_nested_shell
+  rig_guard_nested_display
+  local file="$RIG_HOME/.config/omarchy/shell.toml"
+  local link="$XDG_STATE_HOME/omarchy/current/background"
+  local backdrop="$XDG_CACHE_HOME/rig-backdrop.png" shot="$RIG_EVIDENCE/theme-backdrop.png"
+  local glassy="$RIG_OMARCHY_PATH/default/hypr/toggles/window-glassy.lua"
+  case ${1:-} in
+  see-through)
+    rig_theme_unglossy
+    rig_theme_see_through "$file" "$link" "$backdrop" "$shot"
     rig_ok "theme: see-through surfaces (alpha 0.6) over a checkerboard"
     ;;
+  glossy)
+    [[ -r $glassy ]] || rig_die "theme: no Glassy toggle at $glassy"
+    rig_theme_see_through "$file" "$link" "$backdrop" "$shot"
+    # Omarchy's helpers (o.window, o.software_rendering_defaults) come first:
+    # its toggles call them, and the rig's own config does not load them.
+    hyprctl eval "package.path = '$RIG_OMARCHY_PATH/?.lua;' .. package.path
+require('default.hypr.helpers')
+dofile('$glassy')" >/dev/null || rig_die "theme: Hyprland did not run $glassy"
+    rig_blur_on || rig_die "theme: blur is off after $glassy (software rendering leaves it off)"
+    rig_ok "theme: glossy, see-through surfaces (alpha 0.6) blurred over a checkerboard"
+    ;;
   opaque)
+    rig_theme_unglossy
     rm -f "$file" "$link"
     # The link's own path, now gone: the flat desktop the rig starts with.
     rig_background "$link" || rig_die "theme: the shell's background did not answer"
     rig_ok "theme: the rig's opaque default"
     ;;
-  *) rig_die "theme: see-through | opaque" ;;
+  *) rig_die "theme: see-through | glossy | opaque" ;;
   esac
 }
 

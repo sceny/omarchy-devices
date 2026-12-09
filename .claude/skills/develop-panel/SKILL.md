@@ -182,10 +182,15 @@ on the owner's screen.
 surface such as `Color.popups`) is shot through a see-through theme too: the
 rig's default theme is opaque on a flat dark desktop, where a see-through
 surface looks opaque. `theme see-through` lays a checkerboard wallpaper under
-the surfaces and fails unless a shot shows it; `theme opaque` takes it away.
+the surfaces and fails unless a shot shows it. `theme glossy` is the same
+with Omarchy's Glassy on (its `toggles/window-glassy.lua`, run in the rig's
+Hyprland): what is behind the open panel is blurred, and it fails unless
+Hyprland reads blur on. A clear surface (the bar) shows no blur, as on
+Omarchy. `theme opaque` takes all of it away.
 
 ```bash
 dev/sandbox dev rig theme see-through; "${IPC[@]}" open; sleep 1.2; dev/sandbox dev shot panel-see-through
+dev/sandbox dev rig theme glossy; "${IPC[@]}" open; sleep 1.2; dev/sandbox dev shot panel-glossy
 dev/sandbox dev rig theme opaque                 # back to the default
 ```
 
@@ -203,7 +208,8 @@ close comment on the owner's task each hold:
    bar, as the owner would do it (*click the phone in the bar, then press
    `?`*);
 3. for a change that depends on the theme, the see-through shot beside the
-   opaque one, or `Not verified: see-through theme, <why>` when it could not
+   opaque one (and the glossy one, for a change to what is behind a
+   surface), or `Not verified: see-through theme, <why>` when it could not
    be shot.
 
 A close that has none of these goes back to its author.
