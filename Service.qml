@@ -1229,15 +1229,15 @@ Item {
       var cmd = s.fix.verb === "device" ? [bridge, "device-fix", s.fix.what, String(id)].concat(s.fix.arg ? [s.fix.arg] : [])
                                         : [bridge, "fix", s.fix.what]
       var proc = actionComponent.createObject(root, { key: key + ":" + i, command: cmd, silent: quiet === true, quietSuccess: i < queue.length - 1 })
-      proc.exited.connect(function(code) {
+      proc.ended.connect(function(code, detail) {
         var after = i + 1
         // Failed with a fallback after it: that one next. Done: past them.
         if (code !== 0 && after < queue.length && queue[after].step && queue[after].step.fallback) { next(after); return }
         if (code === 0) while (after < queue.length && queue[after].step && queue[after].step.fallback) after++
         // A step for the user (a permission adb could not grant): said in
         // the row, and seen when done where it can be.
-        if (code !== 0 && s.orAsk) { stoppedAt = { text: s.orAsk, wait: s.fix.what === "grant", waitFor: s.item || "", failed: false, at: Date.now(), tried: "it could not " + s.label.toLowerCase() }; finish(); return }
-        if (code !== 0) { stoppedAt = { text: "Did not work: " + s.label, wait: false, failed: true, at: Date.now(), tried: "it did not work at: " + s.label }; finish(); return }
+        if (code !== 0 && s.orAsk) { stoppedAt = { text: s.orAsk, wait: s.fix.what === "grant", waitFor: s.item || "", failed: false, at: Date.now(), tried: "it could not " + s.label.toLowerCase() + (detail ? " (" + detail + ")" : "") }; finish(); return }
+        if (code !== 0) { stoppedAt = { text: "Did not work: " + s.label, wait: false, failed: true, at: Date.now(), tried: "it did not work at: " + s.label + (detail ? " (" + detail + ")" : "") }; finish(); return }
         next(after)
       })
       proc.running = true
@@ -2296,12 +2296,16 @@ Item {
       environment: ({ DEVICES_OSD_LINE: "1" })
       stdout: StdioCollector { id: procOut }
       stderr: StdioCollector { id: procErr }
+      // Once its output is read: the exit code and what a tool said when it
+      // failed (Model.splitOsd's detail), never the toast (#754).
+      signal ended(int code, string detail)
 
       function finish() {
         var o = Model.splitOsd(procOut.text)
         var e = Model.splitOsd(procErr.text)
         var out = o.text
         var err = e.text
+        proc.ended(proc.exitCode, e.detail || o.detail)
         // Waiting starts before busy ends, so the ring does not blink between.
         // Its line waits too: "Dismissed" shows when the notification goes.
         if (proc.exitCode === 0 && proc.wait) {

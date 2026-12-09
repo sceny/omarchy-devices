@@ -373,8 +373,11 @@ test("the on-screen display's line names nothing a device sent", () => {
   assert.equal(M.waitLimit("unpair", "Pixel 8").failOsd, "The device did not answer")
   assert.equal(M.waitLimit("note", "Pixel 8").failOsd, "")
   const said = M.splitOsd("Saved to Pictures/Pixel 8/IMG_1.jpg" + M.OSD_MARK + "Saved to Pictures\n")
-  assert.deepEqual(said, { text: "Saved to Pictures/Pixel 8/IMG_1.jpg", osd: "Saved to Pictures" })
-  assert.deepEqual(M.splitOsd("Traceback: /home/x/Pixel 8"), { text: "Traceback: /home/x/Pixel 8", osd: "" }, "no mark, no line")
+  assert.deepEqual(said, { text: "Saved to Pictures/Pixel 8/IMG_1.jpg", osd: "Saved to Pictures", detail: "" })
+  assert.deepEqual(M.splitOsd("Traceback: /home/x/Pixel 8"), { text: "Traceback: /home/x/Pixel 8", osd: "", detail: "" }, "no mark, no line")
+  // What a tool said when a fix failed is the detail, never the toast (#754).
+  assert.deepEqual(M.splitOsd("Could not restart KDE Connect" + M.DETAIL_MARK + "Failed to connect to user scope bus" + M.OSD_MARK + "Could not restart KDE Connect\n"),
+                   { text: "Could not restart KDE Connect", osd: "Could not restart KDE Connect", detail: "Failed to connect to user scope bus" })
   assert.equal(M.osdLine("Saved to Pictures/Pixel 8/IMG_1.jpg", said.osd, false), "Saved to Pictures")
   assert.equal(M.osdLine("Copied", undefined, false), "Copied", "a literal speaks for itself")
   assert.equal(M.osdLine("Pixel 8 did not answer", "", true), "That did not work", "an empty line says only that it ended")

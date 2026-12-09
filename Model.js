@@ -467,13 +467,17 @@ function dismissAllResult(failed, total, deviceName, firstText, firstOsd, doneTe
 // line Omarchy's on-screen display may show: its command line is readable by
 // every local user, so that line names nothing a device sent (a name, a file,
 // an app). A line without the mark (a crash's output) has no such line.
+// Before it, after DETAIL_MARK, what a tool said when a fix failed
+// (systemctl's own error): never the toast, only for Fix with AI (#754).
 var OSD_MARK = "\u001e"
+var DETAIL_MARK = "\u001f"
 
 function splitOsd(raw) {
   var s = String(raw || "")
   var i = s.lastIndexOf(OSD_MARK)
-  if (i < 0) return { text: s.trim(), osd: "" }
-  return { text: s.slice(0, i).trim(), osd: s.slice(i + 1).trim() }
+  if (i < 0) return { text: s.trim(), osd: "", detail: "" }
+  var text = s.slice(0, i), d = text.lastIndexOf(DETAIL_MARK)
+  return { text: (d < 0 ? text : text.slice(0, d)).trim(), osd: s.slice(i + 1).trim(), detail: d < 0 ? "" : text.slice(d + 1).trim() }
 }
 
 // What the on-screen display says. A caller that passes no `osd` wrote a

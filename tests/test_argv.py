@@ -862,6 +862,102 @@ class OsdLines(unittest.TestCase):
             os.remove(f.name)
 
 
+# ---- A fix's toast is the plugin's own line (#754) ---------------------------
+# The panel toasts what the bridge writes on stdout or stderr. A child process
+# that inherits either writes its own words into the toast (systemctl's "Failed
+# to connect to user scope bus…"), so every child the bridge starts has both
+# captured or redirected. A fix step's failure says the plugin's line; what the
+# tool said goes in say()'s `detail`, kept for Fix with AI.
+
+# The bridge's functions a fix step runs (`fix`, `device-fix`).
+FIX_FUNCTIONS = ("fix", "run_root", "start_daemon", "device_fix", "reconnect", "wake", "reach", "unreach",
+                 "bluetooth_fix", "wireless_fix")
+
+# A say() in a fix whose line is not a literal: (function, its first argument)
+# with the reason it is still the plugin's own line.
+FIX_SAY_ALLOWED = {
+    ("run_root", "plan['error']"): "root_plan's own words",
+    ("run_root", "failed"): "a literal per fix, chosen just above",
+    ("run_root", "installed"): "a literal per fix, chosen just above",
+    ("wireless_fix", "message"): "only WIRELESS_USB or WIRELESS_ALLOW, the bridge's own lines (checked just above)",
+}
+
+
+def inherited_output(path):
+    import ast
+    text = read(path)
+    out = []
+    for node in ast.walk(ast.parse(text)):
+        if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+                and isinstance(node.func.value, ast.Name) and node.func.value.id == "subprocess"
+                and node.func.attr in ("run", "Popen", "call", "check_call", "check_output")):
+            continue
+        kw = {k.arg for k in node.keywords}
+        if "capture_output" in kw or {"stdout", "stderr"} <= kw or (node.func.attr == "check_output" and "stderr" in kw):
+            continue
+        out.append("%s:%d: subprocess.%s lets the child write into the toast; capture or redirect stdout and stderr"
+                   % (os.path.basename(path), node.lineno, node.func.attr))
+    return out
+
+
+def fix_say_violations(path, allowed=FIX_SAY_ALLOWED):
+    import ast
+    text = read(path)
+    out = []
+    for fn in ast.walk(ast.parse(text)):
+        if not (isinstance(fn, ast.FunctionDef) and fn.name in FIX_FUNCTIONS):
+            continue
+        for node in ast.walk(fn):
+            if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "say" and node.args):
+                continue
+            line = node.args[0]
+            # A literal, a literal formatted, or one of the bridge's constants.
+            if (isinstance(line, ast.Constant) or (isinstance(line, ast.BinOp) and isinstance(line.left, ast.Constant))
+                    or (isinstance(line, ast.Name) and line.id.isupper())):
+                continue
+            if (fn.name, ast.unparse(line)) in allowed:
+                continue
+            out.append("%s:%d: %s says %s; say the plugin's line and pass that as detail="
+                       % (os.path.basename(path), node.lineno, fn.name, ast.unparse(line)))
+    return out
+
+
+class FixLines(unittest.TestCase):
+    BRIDGE = os.path.join(ROOT, "bin", "kdeconnect-bridge")
+
+    def test_no_child_writes_into_the_toast(self):
+        self.assertEqual(inherited_output(self.BRIDGE), [])
+
+    def test_a_fix_says_its_own_line(self):
+        self.assertEqual(fix_say_violations(self.BRIDGE), [])
+
+    def test_every_reviewed_line_is_still_used(self):
+        import ast
+        used = {(fn.name, ast.unparse(n.args[0]))
+                for fn in ast.walk(ast.parse(read(self.BRIDGE))) if isinstance(fn, ast.FunctionDef)
+                for n in ast.walk(fn) if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id == "say" and n.args}
+        self.assertEqual(sorted(k for k in FIX_SAY_ALLOWED if k not in used), [])
+
+    def test_the_checks_find_them(self):
+        with tempfile.NamedTemporaryFile("w", suffix=".py", delete=False) as f:
+            f.write("import subprocess\n"
+                    "def fix(what):\n"
+                    "    subprocess.run(['systemctl', '--user', 'restart', 'x'], timeout=30)\n"
+                    "    subprocess.run(['true'], capture_output=True)\n"
+                    "    try:\n"
+                    "        pass\n"
+                    "    except OSError as error:\n"
+                    "        return say(str(error), 2, osd='')\n"
+                    "    return say('Restarted')\n")
+        try:
+            self.assertEqual(len(inherited_output(f.name)), 1)
+            found = fix_say_violations(f.name, allowed={})
+            self.assertEqual(len(found), 1)
+            self.assertIn("str(error)", found[0])
+        finally:
+            os.remove(f.name)
+
+
 # ---- C2 ---------------------------------------------------------------------
 
 # Types that read the clipboard by themselves. The Omarchy ones are also found
