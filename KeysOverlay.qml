@@ -14,9 +14,9 @@ import "Model.js" as Model
 // opens it. The title stays put while the groups scroll under it.
 //
 // It is a card of its own floating over the page, as Omarchy's sheet floats
-// over its app: the page stays where it is, dimmed under the panel's scrim
-// (Panel.qml), and the card's backing is opaque, so nothing of the page mixes
-// with the keys whatever the theme's transparency.
+// over its app: the page stays where it is, dimmed under Omarchy's scrim
+// (Panel.qml), and the card is Omarchy's own popup surface, so the theme's
+// opaque, see-through or glossy choice shows on it as on Omarchy's sheets.
 // Presentation only: Panel.qml owns what is shown, which group the keys are
 // on, where the card sits and how big (at most sheetWidth wide and this
 // item's implicitHeight tall) and the keys (Shift+J / Shift+K, ? and Esc).

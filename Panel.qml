@@ -4081,8 +4081,9 @@ Panel {
       //      page, inset from the panel's edges, as Omarchy's sheet over its
       //      app. The page stays, dimmed under the scrim below, and keeps the
       //      keyboard, so a key can be tried while the list stays in reach.
-      //      The backing is opaque: the theme's transparency shows on the
-      //      panel, never the page through the keys ----
+      //      It is Omarchy's own surface, as the panel's card is
+      //      (`Color.popups`), so the theme's opaque, see-through or glossy
+      //      choice shows on it as on Omarchy's sheets ----
       KeysOverlay {
         id: keysSheet
         // Its margin is from the panel's edges, so it reaches into the
@@ -4093,8 +4094,8 @@ Panel {
         width: Math.min(parent.width + 2 * (panel.padding - margin), sheetWidth)
         height: Math.min(parent.height + 2 * (panel.padding - margin), implicitHeight)
         radius: Style.cornerRadius
-        color: Qt.tint(Qt.alpha(root.bar ? root.bar.background : Color.background, 1), Qt.alpha(root.foreground, 0.06))
-        borderSpec: Border.controlSpec("focus", root.foreground, Color.accent)
+        color: Color.popups.background
+        borderSpec: panel.borderSpec
         groups: root.keysGroups
         shown: root.keysOpen
         cursor: root.keysCursor
@@ -4107,6 +4108,8 @@ Panel {
 
       // While a card shows, the rest of the panel is dimmed under it and
       // takes no click (another fix started meanwhile would ask over it).
+      // Under the Keys sheet the dimming is Omarchy's own scrim, as under its
+      // menu's sheet, faded with the sheet.
       Rectangle {
         // The whole card inside its border, its padding too.
         anchors.fill: parent
@@ -4114,7 +4117,10 @@ Panel {
         z: 11
         visible: rootCard.visible || soundBox.visible || askBox.visible || keysSheet.visible
         radius: Style.cornerRadius
-        color: Qt.alpha(root.bar ? root.bar.background : Color.background, 0.6 * Math.max(rootCard.opacity, soundBox.opacity, askBox.opacity, keysSheet.opacity))
+        readonly property bool keys: keysSheet.visible && !rootCard.visible && !soundBox.visible && !askBox.visible
+        color: keys ? Color.menu.scrim
+          : Qt.alpha(root.bar ? root.bar.background : Color.background, 0.6 * Math.max(rootCard.opacity, soundBox.opacity, askBox.opacity))
+        opacity: keys ? keysSheet.opacity : 1
         MouseArea {
           anchors.fill: parent
           hoverEnabled: true
