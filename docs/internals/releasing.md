@@ -31,7 +31,7 @@ this template. `X.Y.Z` is the version.
 | R0 | the release (holds the status page) | Omar | R1 to R8 | the freeze check is clean, the release is published, the marketplace issue is filed or not needed, both trackers are closed |
 | R1 | prepare: `dev/release-prepare X.Y.Z` (version, CHANGELOG section, branch); for urgent, the fix itself is on this pull request | Panel Engineer | | the head has the version and its CHANGELOG section; CI is green, `release` check included, on the first push |
 | R2 | review with security check (the regular pull-request review) | Panel QA | R1 | PASS on the candidate SHA; for minor and patch, merged into `develop`, `candidate-X.Y.Z` cut at the merge and its lock set (*The release hold*) |
-| R3 | regression, cold install, upgrade from the live tag | Plugin DevOps runs, Panel QA gives the verdict | R2 | the regression record is PASS on the candidate SHA, with the *needs a real device* list |
+| R3 | regression, cold install, upgrade from the live tag | Plugin DevOps runs, Panel QA gives the verdict | R2 | the regression is PASS on the candidate SHA by the rule in *Regression on the emulator* (*not yet* rows named and none on a changed feature), with the *needs a real device* list |
 | R4 | release security review: the whole plugin, plus `last-tag..candidate` | the security specialist | R2 | PASS on the candidate SHA; a FAIL rejects the candidate |
 | R5 | the owner's machine on the candidate | Plugin DevOps | R3, R4 | the owner's folder is at the SHA, the shell is restarted and `dev/loaded-code` exits 0; the back date is on R0's status page |
 | R6 | the owner's go: the status page and nothing else | the chief of staff carries it to the owner | R5 | the owner said go or no for that SHA |
@@ -88,7 +88,7 @@ passed. It holds nothing private beyond what the tasks already hold.
 |---|---|---|---|
 | CI (test, release) | <pull request checks link> | green / red | `<sha>` |
 | Review with security check | R2 | PASS / FAIL / not yet | `<sha>` |
-| Regression on the emulator | R3 | PASS / FAIL / not yet | `<sha>` |
+| Regression on the emulator | R3 | PASS / FAIL / not yet (*not yet* rows named, none on a changed feature) | `<sha>` |
 | Cold install, upgrade from vLAST | R3 | PASS / FAIL / not yet | `<sha>` |
 | Release security review | R4 | PASS / FAIL / not yet | `<sha>` |
 | Owner's machine on the candidate, until `<back date>` | R5 | done / not yet | `<sha>` |
@@ -587,7 +587,7 @@ a check was added is judged by it, and an urgent fix's candidate (the head of
 test. Another plugin's candidate is read with its own `dev/regression.json`;
 one without `dev/`, or this plugin's with no `dev/` under `--harness pr`, stops
 with an error. A row of `develop`'s script that checks code the candidate does
-not have is a fail in the record, never left out.
+not have is *not yet*, with the reason in the record, never left out.
 
 `develop`'s `dev/` comes with its own tests: the sandbox's image carries the
 files `dev/sandbox.d/harness-tests` lists, from the commit its `dev/` came
@@ -599,6 +599,13 @@ and `dev/regression.sh`), and writes `regression-record.md` from what they
 measured. Each row is a measured pass or fail; a row nothing measured is *not
 yet*, never a pass. Exit 0 is PASS, 1 is FAIL (a failed row or no evidence), 2
 is NOT PASS (no failure, but rows not yet checked).
+
+R3 passes with *not yet* rows when each one names its row and the reason it was
+not checked, and none covers a feature the candidate changed against the live
+tag. A feature the candidate changed is one whose code differs between the live
+tag and the candidate: added, changed or removed. A *not yet* row on such a
+feature blocks R3 until it is checked. The record's exit status stays 2 for these
+rows; the status page reads R3 as PASS.
 
 Every record has a *Planted failure* row: the command reads its own fixture of
 known-bad rows (`dev/fixtures/regression/planted-features.tsv`) and each must be
