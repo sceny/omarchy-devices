@@ -6,6 +6,12 @@ Each version, newest first, grouped by what it touches. `omarchy plugin
 update sceny.devices` brings the latest; each is a tag (`vX.Y.Z`) and a
 GitHub release with these notes.
 
+## 0.8.7 — 2026-12-09
+
+### Fixes
+
+- A copy out of the device's storage has a size limit and leaves nothing behind when it fails, and only files on that device's own storage are read (#768).
+
 ## 0.8.6 — 2026-12-07
 
 ### Fixes
