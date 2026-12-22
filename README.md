@@ -10,7 +10,7 @@ files and the clipboard.
 **[Devices on the Omarchy plugins marketplace](https://plugins.omarchy.org/plugin.html?id=sceny.devices)**
 · install: `omarchy plugin add https://github.com/sceny/omarchy-devices.git --enable`
 
-Made by Sceny. Join the [Moreably Learn beta](https://sceny.github.io/?from=devices#beta): a study app whose memory links fade as you learn.
+Made by Sceny.
 
 ![Devices in the Omarchy bar: the pill with its notification bubble, the phone's screen in a window, the panel with its apps, notifications, Now playing and the Gallery, and the messages view with a conversation (demo data)](preview.png)
 
