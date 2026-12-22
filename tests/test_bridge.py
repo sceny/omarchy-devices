@@ -2998,6 +2998,36 @@ class StorageRoot(unittest.TestCase):
                 with self.assertRaises(OSError, msg=args):
                     bridge.storage_run(args)
 
+    def test_a_copy_without_a_root_is_refused(self):
+        with tempfile.TemporaryDirectory() as d:
+            src = os.path.join(d, "a.mp4")
+            open(src, "w").write("x")
+            out = os.path.join(d, "out")
+            os.makedirs(out)
+            for root in ("", "/", None):
+                with self.assertRaises(OSError, msg=repr(root)):
+                    bridge.local_copy(src, root, os.path.join(d, "cache"))
+                with self.assertRaises(OSError, msg=repr(root)):
+                    bridge.save_copy(src, out, root)
+            self.assertEqual(os.listdir(out), [])
+
+    def test_opening_copies_no_link_and_nothing_past_the_limit(self):
+        with tempfile.TemporaryDirectory() as d:
+            mount, cache = os.path.join(d, "mount"), os.path.join(d, "cache")
+            os.makedirs(mount)
+            os.makedirs(cache)
+            outside = os.path.join(d, "outside.txt")
+            open(outside, "w").write("not the device's")
+            link = os.path.join(mount, "VID_1.mp4")
+            os.symlink(outside, link)
+            with self.assertRaises(OSError):
+                bridge.local_copy(link, mount, cache)
+            big = os.path.join(mount, "VID_2.mp4")
+            open(big, "w").write("x" * 30)
+            with self.assertRaises(OSError):
+                bridge.local_copy(big, mount, cache, limit=25)
+            self.assertEqual([f for folder in os.listdir(cache) for f in os.listdir(os.path.join(cache, folder))], [])
+
 
 class StorageWritesGoThroughTheWriter(unittest.TestCase):
     """A lint (#768): what is read from the device's storage reaches this

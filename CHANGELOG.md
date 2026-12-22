@@ -536,6 +536,12 @@ GitHub release with these notes.
 - Nothing else in your settings is rewritten; new keys (`closedProblems`)
   appear on your next change.
 
+## 0.8.7 — 2026-12-09
+
+### Fixes
+
+- A copy out of the device's storage has a size limit and leaves nothing behind when it fails, and only files on that device's own storage are read (#768).
+
 ## 0.8.6 — 2026-12-07
 
 ### Fixes
