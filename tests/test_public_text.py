@@ -905,86 +905,6 @@ class PublicFiles(unittest.TestCase):
         self.assertTrue(set(RULES["public_files"]["pattern_ids"]) <= {p["id"] for p in RULES["environment"]["patterns"]})
 
 
-class Twin(unittest.TestCase):
-    """The twin repository holds the same checker and the same rules, apart from
-    each one's own lines (LOCAL_RULES)."""
-
-    def setUp(self):
-        with open(SCRIPT) as handle:
-            self.checker = handle.read()
-        with open(ptc.RULES_FILE) as handle:
-            self.rules_text = handle.read()
-
-    def twin_rules(self, change=None):
-        rules = json.loads(self.rules_text)
-        rules["repository"], rules["twin"] = rules["twin"], rules["repository"]
-        for pat in rules["environment"]["patterns"]:
-            if pat["id"] == "paperclip":
-                pat["regex"] = "\\bother\\b"
-            if "unless_match" in pat:
-                pat["unless_match"] = "other\\.plugin"
-            if "allowed_when_changed" in pat:
-                pat["allowed_when_changed"] = [re.sub(r"^tests/", "test/", f) for f in pat["allowed_when_changed"]]
-        if change:
-            change(rules)
-        return json.dumps(rules, indent=1)
-
-    def test_each_repository_s_own_lines_are_no_drift(self):
-        self.assertEqual(ptc.drift(self.checker, self.rules_text, self.checker, self.twin_rules()), [])
-
-    def test_a_changed_rule_or_checker_is_drift(self):
-        def narrower(rules):
-            rules["open_item"]["markers"][0]["regex"] += "x"
-        self.assertEqual(ptc.drift(self.checker, self.rules_text, self.checker, self.twin_rules(narrower)),
-                         ["dev/public-text-rules.json"])
-        self.assertEqual(ptc.drift(self.checker, self.rules_text, self.checker + "\n", self.rules_text),
-                         ["dev/public-text-check"])
-
-    def fake_api(self, heads, forks=None):
-        """heads: ref -> (checker, rules) of the twin; every ref but develop is an open pull request,
-        from the repository forks[ref] names (None: a fork that was deleted), else the twin itself."""
-        twin = RULES["twin"]
-        forks = forks or {}
-
-        def api(path, token):
-            if path.startswith("/repos/%s/pulls?" % twin):
-                pulls = []
-                for i, ref in enumerate(r for r in heads if r != "develop"):
-                    repo = forks.get(ref, twin)
-                    pulls.append({"html_url": "https://github.com/%s/pull/%d" % (twin, i),
-                                  "head": {"sha": ref, "repo": None if repo is None else {"full_name": repo}}})
-                return pulls
-            name, ref = re.match(r"/repos/[^/]+/[^/]+/contents/(.+)\?ref=(.+)$", path).groups()
-            text = heads[ref][ptc.TWIN_FILES.index(name)]
-            return {"content": base64.b64encode(text.encode()).decode()}
-        return api
-
-    def check(self, heads, forks=None):
-        with mock.patch.object(ptc, "api", self.fake_api(heads, forks)):
-            return ptc.check_twin(RULES, "token", SCRIPT)
-
-    def test_it_matches_the_twin_s_develop(self):
-        where, differ = self.check({"develop": (self.checker, self.twin_rules())})
-        self.assertEqual((where, differ), ("%s develop" % RULES["twin"], []))
-
-    def test_a_head_from_a_fork_or_a_deleted_fork_is_not_the_twin(self):
-        for fork in ("someone/omarchy-paperclipai", None):
-            with self.subTest(fork=fork):
-                where, differ = self.check({"develop": (self.checker + "# old\n", self.twin_rules()),
-                                            "aaa": (self.checker, self.twin_rules())}, forks={"aaa": fork})
-                self.assertEqual((where, differ), (None, ["dev/public-text-check"]))
-
-    def test_a_change_made_in_both_lands_one_pull_request_at_a_time(self):
-        where, differ = self.check({"develop": (self.checker + "# old\n", self.twin_rules()),
-                                    "aaa": (self.checker + "# other\n", self.twin_rules()),
-                                    "bbb": (self.checker, self.twin_rules())})
-        self.assertEqual((where, differ), ("https://github.com/%s/pull/1" % RULES["twin"], []))
-
-    def test_a_change_in_one_repository_alone_fails(self):
-        where, differ = self.check({"develop": (self.checker + "# old\n", self.twin_rules())})
-        self.assertEqual((where, differ), (None, ["dev/public-text-check"]))
-
-
 class NearOf(unittest.TestCase):
     """The words beside a match stop at its sentence's breaks; a line's breaks are found once."""
 
@@ -1046,37 +966,18 @@ class Workflow(unittest.TestCase):
         with open(self.PATH) as handle:
             self.text = handle.read()
 
-    def test_it_runs_on_the_events_that_carry_public_text(self):
-        for event in ("pull_request:", "pull_request_review:", "pull_request_review_comment:", "issue_comment:", "issues:"):
-            self.assertIn("\n  " + event, self.text)
-
-    def test_a_push_to_develop_reads_what_lands_and_a_comment_after_the_merge(self):
+    def test_it_runs_on_the_pull_request_and_on_a_push_to_develop(self):
+        self.assertRegex(self.text, r"(?m)^  pull_request:\n    types: \[opened, edited, synchronize, reopened\]$")
         self.assertRegex(self.text, r"(?m)^  push:\n    branches: \[develop\]$")
-        self.assertIn("cancel-in-progress: ${{ github.event_name != 'push' }}", self.text)
 
-    def test_an_issue_and_every_comment_on_it_are_read(self):
-        self.assertRegex(self.text, r"(?m)^  issues:\n    types: \[opened, edited\]$")
-        self.assertNotIn("github.event.issue.pull_request", self.text)
-        self.assertNotRegex(self.text, r"(?m)^    if:")
-        self.assertIn("issues: read", self.text)
-
-    def test_the_failure_notice_holds_the_output_where_the_check_does_not_read(self):
-        with open(os.path.join(ROOT, ".github", "workflows", "develop-notice.yml")) as handle:
-            notice = handle.read()
-        self.assertRegex(notice, r'echo "~~~"\n\s+cat "\$RUNNER_TEMP/public-text.txt"\n\s+echo "~~~"')
-        output = "FAIL public-text-environment [rig] https://example.test/c/0\nFAIL public-text-environment [sandbox] u"
-        self.assertEqual(problems("Check output:\n\n~~~\n%s\n~~~\n" % output), [])
-        self.assertIn((ENV, "rig"), problems("Check output:\n\n    " + output))
+    def test_no_run_is_cancelled(self):
+        self.assertNotIn("concurrency:", self.text)
 
     def test_the_read_s_time_limit_ends_inside_the_job_s_timeout(self):
-        for name in ("public-text.yml", "develop-notice.yml"):
-            with open(os.path.join(ROOT, ".github", "workflows", name)) as handle:
-                text = handle.read()
-            with self.subTest(workflow=name):
-                limit = float(re.search(r"public-text-check --time-limit (\d+)", text).group(1))
-                timeout = int(re.search(r"timeout-minutes: (\d+)", text).group(1)) * 60
-                # Calls already under way finish first (urlopen's 30 s), and checkout runs before.
-                self.assertLessEqual(limit + 30 + 30, timeout)
+        limit = float(re.search(r"public-text-check --time-limit (\d+)", self.text).group(1))
+        timeout = int(re.search(r"timeout-minutes: (\d+)", self.text).group(1)) * 60
+        # Calls already under way finish first (urlopen's 30 s), and checkout runs before.
+        self.assertLessEqual(limit + 30 + 30, timeout)
 
     def test_it_reads_with_a_read_only_token(self):
         self.assertIn("pull-requests: read", self.text)

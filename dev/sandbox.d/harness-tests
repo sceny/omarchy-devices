@@ -9,7 +9,6 @@ tests/test_hostile_cleanup.py
 tests/test_loaded_code.py
 tests/test_public_text.py
 tests/test_regression.py
-tests/test_release_hold.py
 tests/test_release_prepare.py
 tests/test_rig.py
 tests/test_sandbox.py

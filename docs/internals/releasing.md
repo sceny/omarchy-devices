@@ -3,22 +3,19 @@
 # Releasing
 
 The steps for a release are in [AGENTS.md](../../AGENTS.md), *Releasing*.
-This page holds the chain every release follows, the checks that close one,
-and their templates. Releasing a version to Omarchy is always the owner's call.
+This page holds the checks every release passes and their templates.
+Releasing a version to Omarchy is always the owner's call.
 
-| Check | Who | When |
-|---|---|---|
-| Review with a security check | Panel QA | every pull request |
-| Regression on the emulator | Panel QA | before every release |
-| Cold install and upgrade | Plugin DevOps runs, Panel QA passes | before every release |
-| Security review | the security specialist | every release, patch included, opened with the regression |
-| Go | the owner | before anything touches `main` or the marketplace |
+| Check | When |
+|---|---|
+| Review with a security check | every pull request |
+| Regression on the emulator, cold install and upgrade | before every release |
+| Security review of the release | every release, patch included |
+| The owner's go | before anything touches `main` or the marketplace |
 
-## The release template
+## The release checklist
 
-Every release is the same chain of tasks, created together when the release is
-started. Nothing is added by hand later: a task found missing is a change to
-this template. `X.Y.Z` is the version.
+Every release runs the same steps, in order. `X.Y.Z` is the version.
 
 | Kind | When | Branch | Pull request into |
 |---|---|---|---|
@@ -26,55 +23,51 @@ this template. `X.Y.Z` is the version.
 | **patch** | fixes only on `develop` | the same as minor | the same as minor |
 | **urgent** | a fix users need now, or a maintainer's finding on the marketplace issue; only after the owner's go for it | `fix-X.Y.Z` from `main` | `main`, then `main` into `develop` |
 
-| # | Task | Role | After | Done when |
-|---|---|---|---|---|
-| R0 | the release (holds the status page) | Omar | R1 to R8 | the freeze check is clean, the release is published, the marketplace issue is filed or not needed, both trackers are closed |
-| R1 | prepare: `dev/release-prepare X.Y.Z` (version, CHANGELOG section, branch); for urgent, the fix itself is on this pull request | Panel Engineer | | the head has the version and its CHANGELOG section; CI is green, `release` check included, on the first push |
-| R2 | review with security check (the regular pull-request review) | Panel QA | R1 | PASS on the candidate SHA; for minor and patch, merged into `develop`, `candidate-X.Y.Z` cut at the merge and its lock set (*The release hold*) |
-| R3 | regression, cold install, upgrade from the live tag | Plugin DevOps runs, Panel QA gives the verdict | R2 | the regression is PASS on the candidate SHA by the rule in *Regression on the emulator* (*not yet* rows named and none on a changed feature), with the *needs a real device* list |
-| R4 | release security review: the whole plugin, plus `last-tag..candidate` | the security specialist | R2 | PASS on the candidate SHA; a FAIL rejects the candidate |
-| R5 | the owner's machine on the candidate | Plugin DevOps | R3, R4 | the owner's folder is at the SHA, the shell is restarted and `dev/loaded-code` exits 0; the back date is on R0's status page |
-| R6 | the owner's go: the status page and nothing else | the chief of staff carries it to the owner | R5 | the owner said go or no for that SHA |
-| R7 | merge `candidate-X.Y.Z` into `main`, tag, publish, back to `develop` (*Releasing* steps 2 and 3), lift the lock | Plugin DevOps | R6 | tag `vX.Y.Z` on a merge commit, never a squash; the release is published; `develop` carries `main`; the candidate's lock lifted and its branch deleted |
-| R8 | the owner's machine back on `develop` (*The owner's request*) | Plugin DevOps | R5 | the folder is on `develop`, `follow-develop`'s next line for it reads `updated` or `up-to-date`, and `dev/loaded-code` exits 0, by the back date at the latest |
+1. **Prepare:** `dev/release-prepare X.Y.Z` (version, CHANGELOG section,
+   branch); an urgent fix carries the fix itself on this pull request. CI is
+   green, `release` check included, on the first push.
+2. **Review with a security check** (*Every pull request*), then merge into
+   `develop` and cut `candidate-X.Y.Z` at the merge commit. That commit is the
+   candidate.
+3. **Regression, cold install and upgrade** from the live tag, on the
+   candidate SHA (*Regression on the emulator*), with the *needs a real
+   device* list.
+4. **Security review of the release:** the whole plugin, plus
+   `last-tag..candidate`. A FAIL rejects the candidate.
+5. **The owner's machine on the candidate** (*The owner's request*).
+6. **The owner's go** on the status page, for that SHA.
+7. **Merge `candidate-X.Y.Z` into `main`, tag, publish, back to `develop`**
+   (*Releasing* steps 2 and 3): tag `vX.Y.Z` on a merge commit, never a squash;
+   `develop` carries `main`; the candidate branch deleted.
+8. **The owner's machine back on `develop`** (*The owner's request*).
 
-On R0, Omar then files or edits the marketplace issue and opens the
-`marketplace-review` tracking issue (*Releasing* step 4) and runs the freeze
-check. A step only the owner's account can do on the marketplace issue is a
-named step for the chief of staff, once, in this chain.
+Then the marketplace issue is filed or edited, the `marketplace-review`
+tracking issue opened (*Releasing* step 4) and the freeze check run.
 
-- **A step waits on another agent's task, never on its own agent's.** A task
-  is `blocked` on the tasks in its *After* column that another agent holds. A
-  task in *After* held by the same agent is no blocker: that agent starts the
-  step when it closes the earlier one, since nobody else would wake it.
-- **A step is blocked only on an active or `blocked` task.** While the task
-  it waits on is still in `backlog`, the step stays in `backlog` with no
-  blocker, and its text names who starts it and when. The agent who starts a
-  step sets each later step another agent holds `blocked` on it. A task
-  blocked on a `backlog` task shows as needing a person's attention.
-- **The candidate is the head of R1's pull request when R2 passes,** kept on
-  `candidate-X.Y.Z` from R2's merge (*The release hold*). R3 and R4 start
-  only then. A new commit on that branch voids R2 to R6: each runs again on
-  the new head, and no task is created. A commit on `develop` changes nothing
-  in the chain.
-- **R8 runs on the first of four events:** the owner's go, the owner's no,
-  the back date, or the owner asking for `develop`'s changes. Plugin DevOps
-  keeps it `in_progress` from R5's close with an issue monitor on the back
-  date, so the date wakes it with nobody watching. When R8 runs before the
-  go, the open request is void: a new go request waits for R5 again.
-- **R4 is always the full review.** Its kind is never decided per release.
-- **R6 is asked only when the status page reads PASS for R2, R3, R4 and R5, all
-  on one SHA.**
-- **A maintainer's finding** starts an urgent chain for the next Z. Its R1
-  fixes the class (*Every pull request: review with a security check*), not
-  only the case.
+- **A new commit on the candidate voids steps 2 to 6:** each runs again on the
+  new head. A commit on `develop` changes nothing for the candidate.
+- **A candidate fix** is a pull request into `candidate-X.Y.Z`, reviewed as
+  every pull request is and squash-merged. `develop` gets it from the
+  release's back-merge (`dev/develop-sync`, *Releasing* step 3); a fix
+  `develop` needs sooner is a pull request into `develop` too. A change to the
+  rig, the sandbox or the regression is not a candidate fix: `dev/regression`
+  runs `develop`'s `dev/` on the candidate (`--harness develop`, the default).
+- **While a candidate is open, an urgent fix that lands on `main`** also goes
+  into `candidate-X.Y.Z` as a merge commit from
+  `merge-main-X.Y.Z-into-candidate`, or the release pull request conflicts.
+- **The security review is always the full review.** Its kind is never
+  decided per release.
+- **The go is asked only when the status page reads PASS for steps 2 to 5,
+  all on one SHA.**
+- **A maintainer's finding** starts an urgent release for the next Z, and its
+  fix covers the class (*Every pull request: review with a security check*),
+  not only the case.
 
 ## The release status page
 
-One page holds the state of a release and is kept current on R0: the owner
-and the team read it, and the go request is this page and a link to it. It
-changes when a check's verdict or the candidate changes, never because time
-passed. It holds nothing private beyond what the tasks already hold.
+One page holds the state of a release: the owner reads it, and the go request
+is this page and a link to it. It changes when a check's verdict or the
+candidate changes, never because time passed. It holds nothing private.
 
 ```markdown
 # Devices X.Y.Z: <minor | patch | urgent>
@@ -84,14 +77,14 @@ passed. It holds nothing private beyond what the tasks already hold.
 
 ## Pre-go checks (all PASS on the candidate SHA before the go request)
 
-| Check | Task | Verdict | On SHA |
-|---|---|---|---|
-| CI (test, release) | <pull request checks link> | green / red | `<sha>` |
-| Review with security check | R2 | PASS / FAIL / not yet | `<sha>` |
-| Regression on the emulator | R3 | PASS / FAIL / not yet (*not yet* rows named, none on a changed feature) | `<sha>` |
-| Cold install, upgrade from vLAST | R3 | PASS / FAIL / not yet | `<sha>` |
-| Release security review | R4 | PASS / FAIL / not yet | `<sha>` |
-| Owner's machine on the candidate, until `<back date>` | R5 | done / not yet | `<sha>` |
+| Check | Verdict | On SHA |
+|---|---|---|
+| CI (test, release) | green / red | `<sha>` |
+| Review with security check | PASS / FAIL / not yet | `<sha>` |
+| Regression on the emulator | PASS / FAIL / not yet (*not yet* rows named, none on a changed feature) | `<sha>` |
+| Cold install, upgrade from vLAST | PASS / FAIL / not yet | `<sha>` |
+| Release security review | PASS / FAIL / not yet | `<sha>` |
+| Owner's machine on the candidate, until `<back date>` | done / not yet | `<sha>` |
 
 ## Needs a real device (for the owner)
 - <item>, or *none*
@@ -100,7 +93,7 @@ passed. It holds nothing private beyond what the tasks already hold.
 - <finding, link>, then <fix pull request>, then <its class test or lint>
 
 ## Next
-- **<step>**, <role>, <after which task>
+- **<step>**
 ```
 
 A row on another SHA than the candidate counts as not done. Nothing in the
@@ -153,68 +146,6 @@ The back-merge is a pull request from `merge-main-X.Y.Z-into-develop`, merged wi
 a merge commit. GitHub's merge subject names the head branch, and `develop`'s
 public-text check reads it, so the branch name carries no task id.
 
-## The release hold: `dev/release-hold`
-
-A release holds only its candidate. After R2 merges the release-prepare pull
-request into `develop`, the candidate SHA (that merge commit) gets its own
-branch, `candidate-X.Y.Z`, and a repository ruleset locks it, `release hold
-lock: candidate-X.Y.Z`. While the lock is enforced, nothing reaches the branch
-except through the named fix, and the branch cannot be deleted. The lock has
-one bypass, a deploy key. `develop` is never held: work that is not a
-candidate fix (the sandbox, the rig, CI, the next version's features) keeps
-landing there while R3 to R7 and the owner's go wait.
-
-```bash
-C=candidate-X.Y.Z
-gh api -X POST repos/sceny/omarchy-devices/git/refs -f ref=refs/heads/$C -f sha=<candidate SHA>
-RELEASE_HOLD_BASE=$C dev/release-hold install   # once per candidate: the lock, disabled
-RELEASE_HOLD_BASE=$C dev/release-hold set       # hold: enforce the lock
-RELEASE_HOLD_BASE=$C dev/release-hold fix <pr> <sha> [--merge]   # one candidate fix through the hold
-RELEASE_HOLD_BASE=$C dev/release-hold lift      # hold off: disable the lock
-dev/release-hold status                         # every hold lock by branch, and its merge queue
-```
-
-- R2 cuts the branch at the SHA its merge made, installs and sets the lock in
-  the same run, and writes the SHA and the branch on the status page.
-- `install`, `set`, `fix` and `lift` act only on the branch
-  `RELEASE_HOLD_BASE` names, and refuse without it. `install` creates the lock
-  disabled and refuses to change one that exists. `set` refuses without it.
-- A candidate fix is a pull request into `candidate-X.Y.Z`, reviewed as every
-  pull request is, and merged only with `fix <pr> <sha>`: `<sha>` is the full
-  head the review read. It is a new candidate, so R2 to R6 run again on the
-  branch's new head. `develop` gets the fix from the release's back-merge
-  (`dev/develop-sync`, *Releasing* step 3); a fix `develop` needs sooner is a
-  pull request into `develop` too.
-- A change to the rig, the sandbox or the regression is not a candidate fix:
-  `dev/regression` runs `develop`'s `dev/` on the candidate (`--harness
-  develop`, the default), so it lands on `develop` and the next run uses it.
-- `fix <pr> <sha>` refuses a pull request into any other branch and any other
-  head, before it lifts the lock. It then lifts the lock, merges the pull
-  request at `<sha>` and enforces the lock again, whatever the outcome. The
-  merge depends on whether the branch has a merge queue:
-  - With a merge queue, it enqueues the pull request with `expectedHeadOid` set to
-    `<sha>`, waits for it to merge, and refuses while another pull request is queued.
-    It stops when one enters during the wait and removes both from the queue. A pull
-    request that does not merge leaves the lock enforced.
-  - Without one, it squash-merges the pull request with `--match-head-commit <sha>`.
-    A candidate branch has no merge queue, so this is the path it takes. A refused
-    merge leaves the lock enforced. `--merge` makes a merge commit instead of a
-    squash, so `main` stays a parent of the branch; with a merge queue it is
-    refused, since the queue sets the method.
-- R7's pull request *Release X.Y.Z* goes from `candidate-X.Y.Z` into `main`;
-  the `release` run brings `develop` level with `main` by a merge, since
-  `develop` moved on.
-- `lift` after the release has landed and `develop` carries it, or when the
-  release is called off; then delete `candidate-X.Y.Z`.
-- An urgent `fix-X.Y.Z` (from `main`) does not use the hold: its chain never sets a lock, and its pull request into `main` is not held.
-- An urgent fix's back-merge is the release run's own: `dev/develop-sync` merges `main` into `develop` and pushes it with the deploy key.
-- A conflicting back-merge (`dev/develop-sync` fails on it and prints nothing) is made by hand as a merge commit on a pull request from `merge-main-X.Y.Z-into-develop`, merged with a merge commit.
-- While a candidate is held, an urgent fix that lands on `main` also goes into `candidate-X.Y.Z`, or the release pull request into `main` conflicts with it: a merge commit on a pull request from `merge-main-X.Y.Z-into-candidate`, passed with `fix <pr> <sha> --merge`. It is a candidate change, so the candidate's checks run again on its new head.
-- Tested in `tests/test_release_hold.py` (`gh` replaced by a file-backed fake
-  that refuses an enqueue while the lock is enforced; both merge paths, a
-  head other than `<sha>`, a pull request into another branch and a missing
-  branch name are covered).
-
 ## Every pull request into `main`: the marketplace's checks
 
 The `marketplace-check` job runs the marketplace's own validation and
@@ -239,8 +170,8 @@ GITHUB_TOKEN=$(gh auth token) MARKETPLACE_DIR=/tmp/mp node dev/marketplace-check
 
 ## Every pull request: review with a security check
 
-One reviewer, Panel QA. This list is the record of faults already met: each
-class the security specialist finds is added here, with a test that fails the
+This list is the record of faults already met: each
+class the release security review finds is added here, with a test that fails the
 build where one can; a finding from outside the team (the marketplace's
 maintainer, a security report) is fixed as its class, with that test. The class
 is named by its mechanism before the fix: the fix starts with the platform call
@@ -471,9 +402,8 @@ finding blocks the pull request.
   GitHub.
   manual: whether a change is owner-requested and changes what is shown is
   read from the task, which a script on the diff cannot see.
-- When a PR changes `.github/workflows/` or `dev/counting-review-check`, read
-  whether it changes what judges it: the check's steps, its trigger, or the
-  rule that reads a review.
+- When a PR changes `.github/workflows/`, read whether it weakens a check it
+  runs: the check's steps, its trigger, or its token's permissions.
   manual: whether an edited workflow weakens the gate it runs is a judgement on
   the diff; a script cannot tell a harmless edit from a weakened one.
 
@@ -488,8 +418,7 @@ apply.
 
 **Every finding has an owner before the review is done.** A finding that does
 not block the pull request becomes a GitHub issue here (`bug`, or
-`enhancement`; a Paperclip task when it concerns only our own tooling), with
-its owner and its priority, before the review task is marked done. The review
+`enhancement`), with its owner and its priority, before the review is done. The review
 comment links it. A finding written only in a comment has no owner and is
 lost once the pull request merges.
 
@@ -498,8 +427,8 @@ lost once the pull request merges.
 a rule the author says is kept by hand with no test holding it) is checked
 before the merge, or it becomes a GitHub issue with its owner that the
 comment links. The merge waits for one of the two. A question the author
-asks in the pull request (a design doubt, an alternative) goes to the role
-that decides it, and the author gets the answer on the pull request.
+asks in the pull request (a design doubt, an alternative) goes to whoever
+decides it, and the author gets the answer on the pull request.
 
 **What a public comment holds.** A review comment on GitHub is read by the
 author and by anyone after them. It holds the verdict, what was checked,
@@ -507,7 +436,7 @@ described as the plugin's behaviour (what was done in the panel and what it
 showed), and each change the author must make, with the rule it follows. It
 never holds how or where we ran it: the sandbox, an image, the rig, an
 emulator, a local path, a host name, test-run counts, or a failure that comes
-from our own setup. Those go on the Paperclip task.
+from our own setup. Those stay in the working notes.
 
 `dev/public-text-check` holds these rules in `dev/public-text-rules.json` and
 fails the `public-text` check on a pull request whose body, comment, review or
@@ -520,11 +449,9 @@ included); or names another repository's issue so that GitHub does not link it
 URL, the check and the rule. In CI the run log does not print the matched words,
 since a log is public; `dev/public-text-check --pr N` run locally prints them. The
 author or reviewer edits the text and the check runs again on the edit. Every run reads all the pull request's text
-through the API, so a plain comment is read on the next run of any event. An
-issue is public text on the same rules: its title, body and comments are read
-when it is opened or edited and when a comment on it is written
-(`dev/public-text-check --issue N` reads one by hand); like a comment's, an
-issue's run takes effect only once `main` carries the workflow. A pull
+through the API, so a plain comment is read on the next push or edit, and on
+the push to `develop` that merges it. An issue's text follows the same rules,
+read by hand with `dev/public-text-check --issue N`. A pull
 request about a tool may name it (`allowed_when_changed`); a pull request that
 changes the rules may quote their words (`quoted`) in its body and commits only,
 never in a review or a comment; a pattern that
@@ -543,15 +470,6 @@ The same rules check the standing texts
 dates and the owner's words as history, and for another repository's issue
 that GitHub does not link, in the unit tests.
 
-The checker is the same file in `sceny/omarchy-paperclipai`, and the rules
-differ only in each repository's own lines (`LOCAL_RULES` in the checker: the
-repository's name, the `paperclip` pattern, the plugin id in the path
-exceptions, `tests/` against `test/`). A change to a class goes to both
-repositories. The `test` job fails when they drift
-(`dev/public-text-check --twin`): it passes when they match the other
-repository's `develop` or the head of one of its open pull requests, so the
-pair lands one pull request at a time.
-
 `public-text` is a required status check on `develop`, through two gates nobody can
 bypass: a repository ruleset (`develop requires public-text`, no bypass actors) and
 branch protection (admins included). A pull request into `develop` merges only while
@@ -561,7 +479,7 @@ with (a push to `main` has no pull request text).
 
 ## Regression on the emulator
 
-Panel QA runs the whole plugin in the sandbox, on the candidate: the head of
+The whole plugin runs in the sandbox, on the candidate: the head of
 `candidate-X.Y.Z` (an urgent fix's: of `fix-X.Y.Z`), by its full SHA:
 
 ```bash
@@ -600,12 +518,12 @@ measured. Each row is a measured pass or fail; a row nothing measured is *not
 yet*, never a pass. Exit 0 is PASS, 1 is FAIL (a failed row or no evidence), 2
 is NOT PASS (no failure, but rows not yet checked).
 
-R3 passes with *not yet* rows when each one names its row and the reason it was
+The regression passes with *not yet* rows when each one names its row and the reason it was
 not checked, and none covers a feature the candidate changed against the live
 tag. A feature the candidate changed is one whose code differs between the live
 tag and the candidate: added, changed or removed. A *not yet* row on such a
-feature blocks R3 until it is checked. The record's exit status stays 2 for these
-rows; the status page reads R3 as PASS.
+feature blocks it until it is checked. The record's exit status stays 2 for these
+rows; the status page reads the regression as PASS.
 
 Every record has a *Planted failure* row: the command reads its own fixture of
 known-bad rows (`dev/fixtures/regression/planted-features.tsv`) and each must be
@@ -645,7 +563,7 @@ The record is a document on the release task:
 - *Evidence* is a screenshot, a log line or a test name, from the sandbox's rig or
   demo mode only.
 - A fail is a GitHub issue. A fault in the plugin is fixed on
-  `candidate-X.Y.Z` (*The release hold*) and the row is checked again on the
+  `candidate-X.Y.Z` (*The release checklist*) and the row is checked again on the
   new head; a fault in the rig or the regression is fixed on `develop` and the
   row is run again on the same candidate. A release does not go with a fail.
 - An earlier regression's pass carries forward for unchanged code only when the
@@ -661,14 +579,14 @@ messages, a vendor's battery settings, a phone's permission screens.
 | What | Why the emulator cannot | What the owner does | Result |
 |---|---|---|---|
 
-Omar sends the list to the owner as one request (*The owner's request*) that
+The list goes to the owner as one request (*The owner's request*) that
 says exactly what to do and why. An item stays open until the owner has done
 it or waived it, and the go waits for it.
 
 ## Cold install and upgrade
 
 Both start from the tag that is live now (`git tag`, the latest `vX.Y.Z` on
-`main`). Plugin DevOps runs them in the sandbox and Panel QA passes them: the
+`main`). Both run in the sandbox: the
 cold install in `dev/sandbox run` on the candidate's SHA (`--steps script`), the
 upgrade in the same run: `dev/regression.json` names `"upgrade_from":
 "live-tag"`, so `dev/regression.sh` finds the live tag in `$SANDBOX_BASE`,
@@ -698,7 +616,7 @@ Both results go into the regression record as rows.
 ## Security review of the release
 
 Every release, patch included, gets a pass over the whole plugin against its
-threat model, with `git diff <last-tag>..<candidate>` on top. The task opens
+threat model, with `git diff <last-tag>..<candidate>` on top. It opens
 with the regression, when the release branch is prepared, and the verdict is
 given on the candidate once the regression has passed. The review goes beyond
 the per-pull-request list, which is assumed already run: it looks for faults
@@ -735,42 +653,42 @@ maintainer's review.
 - An unfixed vulnerability stays off public GitHub (issues, commits, pull
   request text) until its fix is released.
 
-The verdict is a document on the release task: pass, or findings with file
-and line. Findings are fixed on `candidate-X.Y.Z` (*The release hold*); a fix
+The verdict is a document beside the status page: pass, or findings with file
+and line. Findings are fixed on `candidate-X.Y.Z` (*The release checklist*); a fix
 changes the candidate, so the changed head is regressed again where the fix
 reaches.
 
-A FAIL from the Security Specialist rejects the candidate. It is fixed and re-reviewed on the new head, or the release does not happen. Nobody downgrades or waives it; only the owner can.
+A FAIL from the security review rejects the candidate. It is fixed and re-reviewed on the new head, or the release does not happen. Nobody downgrades or waives it; only the owner can.
 
-When anyone outside finds a security issue in a released version, the security
-specialist writes on the release task why the review missed it and what class
+When anyone outside finds a security issue in a released version, the next
+release's security review writes down why the review missed it and what class
 is added to the threat model and to the per-pull-request list above.
 
 ## The owner's request
 
 The owner is asked for the real-device checks and the go once per release,
-and only when nothing an agent can check is left open. This is the standing
+and only when nothing Claude can check is left open. This is the standing
 rule for every release closing, not for one version.
 
-- **One exact SHA.** Every agent check of the release (the pull-request
+- **One exact SHA.** Every check of the release (the pull-request
   reviews, the full regression, the cold install, the upgrade, the security
   review) has passed on the same candidate SHA. The request names that SHA.
 - **A new commit voids.** A commit on the candidate voids every check and any
   open request. The checks run again on the new head before anyone asks.
 - **The owner's machine runs the SHA.** Before the request, its plugin folder
   is at the SHA, the shell is restarted and `dev/loaded-code` exits 0. The
-  request names the SHA and these results. Plugin DevOps does this, never a
+  request names the SHA and these results. Claude does this, never a
   command the owner pastes and runs. This is the release pin, the one exception
   to *Workflow* in `AGENTS.md`: the folder is `~/.config/omarchy/plugins/sceny.devices`,
   detached at the SHA; the shell restarts with `omarchy-restart-shell` only while
   the session is unlocked; nothing else on the owner's machine is touched.
 - **A back date.** The folder stays on the candidate only while the request
   is open, and never past the back date the request names: 3 days after the
-  request unless the release task sets another. The request says the folder
+  request unless the status page sets another. The request says the folder
   is pinned to the SHA and until when. While it is pinned, `follow-develop`
   skips it and the owner sees none of `develop`'s changes.
-- **Back to `develop`** (R8) on the first of: the go, a no, the back date,
-  or the owner asking for `develop`'s changes. Plugin DevOps does it the same
+- **Back to `develop`** (checklist step 8) on the first of: the go, a no, the back date,
+  or the owner asking for `develop`'s changes. It is done the same
   way, with the same release pin: folder (back on `develop`), restart,
   `dev/loaded-code`. Back on `develop` before the
   go, the request is void and a new one waits for the folder on the
@@ -795,7 +713,7 @@ Then *Releasing* steps 2 to 6 run as written.
 
 The maintainer's comments on a marketplace issue, replies on an open upstream
 report, and new issues and pull requests on the plugin repository are
-answered or routed the day they arrive. Omar runs a daily check over all
-three. An answer that needs the owner goes to the owner through Omar, once,
-with a recommendation. A finding from a maintainer is a fix in the plugin
+answered or routed the day they arrive, from a daily check over all three.
+An answer that needs the owner goes to the owner once, with a
+recommendation. A finding from a maintainer is a fix in the plugin
 before it is a reply.
