@@ -1,7 +1,10 @@
 name: test
 
+# A pull request runs once (pull_request); a branch push runs only on develop
+# and main, so a pull request's own push does not run the same job twice.
 on:
   push:
+    branches: [develop, main]
   pull_request:
 
 permissions:
