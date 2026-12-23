@@ -197,13 +197,10 @@ dev/sandbox dev rig theme opaque                 # back to the default
 **An owner-requested visual change closes with its picture and where to find
 it.** The owner reads the close, not the code, and a change they cannot find
 reads as a change that never landed. On an owner-requested task that
-changes what the panel or the bar shows, the hand-off to Panel QA and the
-close comment on the owner's task each hold:
+changes what the panel or the bar shows, the report to the owner holds:
 
 1. the demo screenshot (or recording, for motion) of the head that merges,
-   never a real device's, shown in the comment itself (`![](...)`); a task
-   of another agent's refuses an upload, so it goes on your own task and
-   the comment links it;
+   never a real device's;
 2. one line on how to reach it in the panel: the key or the click from the
    bar, as the owner would do it (*click the phone in the bar, then press
    `?`*);

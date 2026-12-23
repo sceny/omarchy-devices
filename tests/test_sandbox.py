@@ -877,9 +877,7 @@ class HarnessTestsGoWithTheHarness(unittest.TestCase):
     written for (R3 on 1.0.0: 32 failures, every one a test of dev/)."""
 
     # Tests that start "dev/..." and stay the commit's, with why.
-    NOT_THE_HARNESS = {
-        "tests/test_counting_review.py": "it also reads the commit's own .github/workflows/counting-review.yml",
-    }
+    NOT_THE_HARNESS = {}
 
     @classmethod
     def setUpClass(cls):

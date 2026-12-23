@@ -107,7 +107,6 @@ clipboard settings in KDE Connect's config (*Rules*).
 | `manifest.json` | id, entry points, settings and their defaults |
 | `dev/marketplace-check.mjs` | the marketplace's validation and security baseline on one commit (CI job `marketplace-check`) |
 | `dev/public-text-check`, `dev/public-text-rules.json` | the rules for the public text of a pull request or an issue and for the standing texts, as patterns in data (CI workflow `public-text`, `tests/test_public_text.py`) |
-| `dev/release-hold` | the lock on a release candidate's branch (`candidate-X.Y.Z`): `install`, `set`, `fix <pr> <sha> [--merge]`, `lift`, `status` (`tests/test_release_hold.py`) |
 
 ## Rules
 
@@ -757,10 +756,9 @@ one only with the owner.
   install). `dev/rig` is not run on the host: the sandbox runs it
   (`docs/internals/development.md`). The owner's shell, Hyprland,
   `~/.config`, KDE Connect daemon, adb server and phone are never driven,
-  restarted or written to by an agent, except the release pin: on a release
-  chain's R5 and R8 task, Plugin DevOps moves the plugin folder
-  `~/.config/omarchy/plugins/sceny.devices` to the candidate SHA (detached) or
-  back to `develop`, restarts the shell with `omarchy-restart-shell` while the
+  restarted or written to by an agent, except the release pin: before the
+  owner's go, the plugin folder `~/.config/omarchy/plugins/sceny.devices` moves
+  to the candidate SHA (detached), and afterwards back to `develop`; each move restarts the shell with `omarchy-restart-shell` while the
   session is unlocked, and runs `dev/loaded-code` on it
   (`docs/internals/releasing.md`, *The owner's request*). Nothing else on the
   owner's machine is touched: no test and no IPC call. The owner looks at
@@ -773,55 +771,24 @@ one only with the owner.
   request into `develop` closes nothing (GitHub acts on it only for the
   default branch): close the issue by hand after the merge, with a comment
   naming the pull request.
-- **A review is posted as a pull-request review, never as a plain comment:**
-  `gh pr review <n> --comment --body …`, not `gh pr comment`. Until `main`
-  carries `public-text.yml`, only a review starts `public-text` on the pull
-  request's head before the merge; a plain comment is first read after it.
-- **Every pull request body and every review starts with its session line:**
-  `<!-- session:<name> -->` as the first line. Every pull request and review
-  here is posted under one GitHub login, so the login does not tell them
-  apart; the line names the session that wrote it. A review's first non-blank
-  line after the session line is its verdict, exactly `**Approved.**` or
-  `**Changes requested.**`; a review with any other line there, or none, does
-  not count.
-- **A pull request goes into `develop` only on a review that counts:** by a
-  session other than its own, submitted after the head's last commit, on the
-  head that merges, with the verdict `**Approved.**`. A push after the review
-  voids it; a pull request's own reviews never count. The `counting-review` check enforces this
-  (`dev/counting-review-check`, run by `.github/workflows/counting-review.yml`),
-  and it is required on `develop`, so `gh pr merge` is refused without a green
-  run on the head. A run whose review counts re-runs the head's red runs of
-  the check, so the run from before the review never holds the merge (a
-  fork's pull request: re-run it by hand). To read the rule by hand:
-
-  ```sh
-  gh api repos/sceny/omarchy-devices/pulls/<n>/reviews --jq '.[]|[.submitted_at,.commit_id,(.body|split("\n")[0])]'
-  gh pr view <n> --json body,headRefOid --jq '[(.body|split("\n")[0]),.headRefOid]'
-  ```
-
-- **Contributor code runs only after the owner has read about it and
-  approved it, head by head.** Contributor code is any commit not written
-  by the owner or a Sceny agent: a fork's pull request, an outside
-  author's commit, a bot's dependency bump. A Sceny branch holding such a
-  commit counts as contributor code until that commit has merged into
-  `develop` through this rule.
-  1. **Each new head is reviewed inside Sceny first, by reading only.**
-     Panel QA reviews the code and the Plugin Security Reviewer evaluates
-     its safety, both from the diff, without checking it out or running
-     anything. Both results go on the Paperclip task only, never on GitHub.
-  2. **Nothing goes on the pull request meanwhile:** no comment, review,
-     label or CI approval, until the owner has read both results.
-  3. **The owner's go is *Approve workflows to run* on that head.** No
-     agent ever presses it. Each new push needs a new approval (the
-     repository requires approval for all external contributors).
-  4. **After the go, for that head only:** CI runs, and Panel QA runs the
-     head in the sandbox (`dev/sandbox run`): its tests, the rig check and
-     screenshots. Never in `dev/sandbox dev`, never on the host. Then Panel QA
-     posts the review on the pull request. A newer head starts again at 1.
-  5. **It merges into `develop`** (which reaches the owner's installed
-     copy) only after the sandbox run passes on an approved head.
-     Contributor code runs nowhere else on this machine; CI runs it on
-     GitHub.
+- **Contributor code runs only after the owner approves it, head by head.**
+  Contributor code is any commit not written by the owner or by Claude for
+  the owner: a fork's pull request, an outside author's commit, a bot's
+  dependency bump. A Sceny branch holding such a commit counts as contributor
+  code until that commit has merged into `develop` through this rule.
+  1. **Each new head is read first, from the diff only:** the change and its
+     safety, without checking it out or running anything. The reading goes to
+     the owner; nothing goes on the pull request meanwhile (no comment,
+     review, label or CI approval).
+  2. **The owner's go is *Approve workflows to run* on that head.** No agent
+     ever presses it. Each new push needs a new approval (the repository
+     requires approval for all external contributors).
+  3. **After the go, for that head only:** CI runs, and the head runs in the
+     sandbox (`dev/sandbox run`: its tests, the rig check and screenshots),
+     never in `dev/sandbox dev` and never on the host. A newer head starts
+     again at 1.
+  4. **It merges into `develop`** (which reaches the owner's installed copy)
+     only after the sandbox run passes on an approved head.
 - **Without the sandbox** (a cloud session, a machine without Omarchy,
   podman or `/dev/kvm`), do the rest (code, tests, CI, the pull request), say in
   the pull request that the change is not checked in a running shell, and
@@ -850,7 +817,7 @@ one only with the owner.
   the installed copy on a feature branch; it is off `develop` only on a
   release candidate, until that release's back date (*Releasing*, 1c). A
   folder it skips for more than 24 hours without a break is reported to the
-  plugin line as a Paperclip task, once per skip. The sandbox's rig installs
+  owner, once per skip. The sandbox's rig installs
   your working tree into its own throwaway plugin folder
   (`dev/sandbox dev rig sync`), so a branch is checked
   without touching the installed copy.
@@ -886,19 +853,17 @@ run in order; the detail, the checklist and the record templates are in
 `docs/internals/releasing.md`. Stop at a failed check, at a frozen `main`
 (step 0) and at the owner's go (step 1d), and report.
 
-- **Every release runs the same chain**, created together at the start
-  (`docs/internals/releasing.md`, *The release template*). Three kinds: a
-  **minor** (a new feature) and a **patch** (fixes only) are a `release-X.Y.Z`
-  branch from `develop`, into `develop`, then the candidate's own branch
-  `candidate-X.Y.Z` into `main`; an
-  **urgent** fix (needed by users now, or a maintainer's finding) is a
+- **Every release runs the same checklist** (`docs/internals/releasing.md`,
+  *The release checklist*). Three kinds: a **minor** (a new feature) and a
+  **patch** (fixes only) are a `release-X.Y.Z` branch from `develop`, into
+  `develop`, then the candidate's own branch `candidate-X.Y.Z` into `main`;
+  an **urgent** fix (needed by users now, or a maintainer's finding) is a
   `fix-X.Y.Z` branch from `main`, into `main` and then `main` into `develop`,
-  only after the owner's go. The chain: prepare (`dev/release-prepare`), the
+  only after the owner's go. The steps: prepare (`dev/release-prepare`), the
   review with security check, the regression with the cold install and the
   upgrade, the release security review, the owner's machine on the candidate,
-  the owner's go, then merge, tag and publish. The review, the regression, the
-  install and upgrade checks and the security review stay in every kind; a new
-  commit on the candidate runs them again on the new head.
+  the owner's go, then merge, tag and publish. Every check stays in every
+  kind; a new commit on the candidate runs them again on the new head.
 - **The go request is one status page** with every pre-go check and its
   verdict on one candidate SHA (`docs/internals/releasing.md`, *The release
   status page*). The owner is asked only when it reads PASS for all of them
@@ -916,44 +881,39 @@ run in order; the detail, the checklist and the record templates are in
   of the Qt and Quickshell versions Omarchy ships now. A class drawn from the
   last finding's words catches only that case; one drawn at the call catches
   the next variant.
-- **Every pull request gets the regular review with a security check**
-  (Panel QA, one reviewer): private text (messages, contact names,
-  numbers, clipboard) stays off argv and out of logs; nothing from a
-  device is decoded outside the sandbox; root goes only through `pkexec`
-  with `--describe`/`--confirm`; the firewall stays on private ranges and
-  the mesh; no new listener and no command built from device data; no
-  personal data. A finding blocks the pull request. A finding that does
-  not block it becomes an issue with an owner before the review is done,
-  and the review comment links it. An item not checked is checked
-  before the merge, or it is an issue with an owner that the comment
-  links; the merge waits for one of the two. The comment on GitHub holds the
-  verdict, what was checked as the plugin's behaviour and the changes
-  asked for, never how or where we ran it (sandbox, rig, emulator,
-  images, paths, test counts, our own setup's failures): that stays on
-  the Paperclip task (`docs/internals/releasing.md`, *Every pull
-  request*).
+- **Every pull request is read against the security list before it merges**
+  (`docs/internals/releasing.md`, *Every pull request*): private text
+  (messages, contact names, numbers, clipboard) stays off argv and out of
+  logs; nothing from a device is decoded outside the sandbox; root goes only
+  through `pkexec` with `--describe`/`--confirm`; the firewall stays on
+  private ranges and the mesh; no new listener and no command built from
+  device data; no personal data. A finding blocks the pull request; one that
+  does not block it becomes an issue with an owner, linked from the pull
+  request, before the merge. Public text on GitHub holds the verdict and what
+  was checked as the plugin's behaviour, never how or where we ran it
+  (sandbox, rig, emulator, images, paths, test counts, our own setup's
+  failures): that stays in the working notes.
 - **A release closes with** a full regression on the emulator in the sandbox
   (a regression record; what the emulator cannot judge goes on a *needs a
   real device* list for the owner), a cold install and an upgrade from the
-  live tag, and the security specialist's review: the whole plugin against
+  live tag, and the release security review: the whole plugin against
   its threat model plus `last-tag..candidate`, every release. A FAIL rejects
   the candidate (`docs/internals/releasing.md`).
 - **Questions from outside are answered the same day:** the maintainer's
   comments on a marketplace issue, and any open upstream report, are
-  answered or routed to their owner on the day they arrive (Omar's daily
-  check).
-- **The release hold is on the candidate only** (`docs/internals/releasing.md`,
-  *The release hold*): once the release-prepare pull request is merged into
-  `develop`, the candidate SHA gets its own branch, `candidate-X.Y.Z`, locked
-  by `RELEASE_HOLD_BASE=candidate-X.Y.Z dev/release-hold set`. Every candidate
-  fix is a pull request into that branch, merged with `dev/release-hold fix
-  <pr> <sha>`, the head the review read. `develop` is never held: the rig,
-  the sandbox, CI and the next version's work keep landing while the chain
-  waits. `lift` runs after the release has landed and `develop` carries it,
-  or when the release is called off.
-- **An urgent fix does not use the hold** (`fix-X.Y.Z` from `main`): its chain never sets the lock, and its pull request into `main` is not held.
-- An urgent fix's back-merge is the release run's own: `dev/develop-sync` merges `main` into `develop` and pushes it with the deploy key, which passes the lock, hold set or not.
-- A conflicting back-merge: a merge commit on `merge-main-X.Y.Z-into-develop`. While a candidate is held, an urgent fix on `main` also goes into `candidate-X.Y.Z`, as a merge commit passed with `dev/release-hold fix <pr> <sha> --merge` (*The release hold*, `docs/internals/releasing.md`).
+  answered or routed to their owner on the day they arrive, from a daily
+  check.
+- **The candidate has its own branch**, `candidate-X.Y.Z`, cut at the
+  release-prepare merge into `develop`. A candidate fix is a pull request into
+  that branch, squash-merged; `develop` keeps taking the next version's work
+  while the release waits. The branch is deleted once the release has landed
+  and `develop` carries it, or when the release is called off.
+- An urgent fix's back-merge is the release run's own: `dev/develop-sync`
+  merges `main` into `develop` and pushes it with the deploy key.
+- A conflicting back-merge: a merge commit on
+  `merge-main-X.Y.Z-into-develop`. While a candidate is open, an urgent fix on
+  `main` also goes into `candidate-X.Y.Z`, as a merge commit from
+  `merge-main-X.Y.Z-into-candidate`.
 
 0. **Check the freeze** with `dev/release-prepare --check-freeze` (*Workflow*).
    A marketplace issue still open means `main` is frozen: say so and release
@@ -972,9 +932,7 @@ run in order; the detail, the checklist and the record templates are in
    linked, with its title), and *Upgrading* when a setting or a default
    changes. Pull request into `develop`, CI green, squash-merge.
    The candidate is the commit that merge made; it gets its own branch,
-   `candidate-X.Y.Z`, and the hold (*The release hold*).
-   The security review task opens with the regression, when the release
-   branch is prepared.
+   `candidate-X.Y.Z`. The security review opens with the regression.
    Steps 1a to 1c run on it before anything touches `main`; the status page
    holds their verdicts on that SHA.
 
@@ -982,22 +940,21 @@ run in order; the detail, the checklist and the record templates are in
    full regression on the emulator in the sandbox, a cold install and an
    upgrade from the live tag. Every failure is fixed on `develop` and the
    checks run again on the new head.
-1b. **Security review** by the security specialist, after the regression has
+1b. **Security review**, after the regression has
    passed: the whole plugin against its threat model, every release, plus
    `last-tag..candidate`. A FAIL rejects the candidate: it is fixed and
    re-reviewed on the new head, or the release does not happen; only the
    owner can waive it.
 1c. **Bring the owner** the status page: the regression record, the security
    verdict and the *needs a real device* list, in one request, once, with every item,
-   only after every agent check (review, full regression, cold install,
+   only after every check (review, full regression, cold install,
    upgrade, security review) passed on **one exact candidate SHA**. The
    request names that SHA. A new commit on the candidate voids every check
    and any open request: they run again on the new head before anyone
    asks. Before the request the owner's machine runs that SHA (folder at
-   the SHA, shell restarted, `dev/loaded-code` exits 0), put there by
-   Plugin DevOps, until a back date the request names (3 days after it
-   unless the release task sets another). The request says the folder is
-   pinned and until when. Plugin DevOps puts it back on `develop` the same
+   the SHA, shell restarted, `dev/loaded-code` exits 0), until a back date the request names (3 days after it
+   unless the status page sets another). The request says the folder is
+   pinned and until when. It goes back on `develop` the same
    way on the first of: the go, a no, the back date, or the owner asking for
    `develop`'s changes; back before the go, the request is void. The
    owner is not asked to install, paste or run anything (`docs/internals/releasing.md`, *The owner's request*).
